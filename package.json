@@ -18,7 +18,10 @@
     "build:chrome": "node ./bin/vcon.js --no-pull --no-install --chrome",
     "build:firefox": "node ./bin/vcon-firefox.js --no-pull --no-install",
     "build:all": "node ./bin/vcon.js --no-pull --no-install --all",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test tests/unit",
+    "test:live": "VCON_LIVE_TESTS=1 node --test tests/integration/codeforcesLive.test.js",
+    "test:all": "node --test"
   },
   "dependencies": {
     "react": "^18.3.1",
