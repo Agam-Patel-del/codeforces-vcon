@@ -19,9 +19,9 @@
     "build:firefox": "node ./bin/vcon-firefox.js --no-pull --no-install",
     "build:all": "node ./bin/vcon.js --no-pull --no-install --all",
     "preview": "vite preview",
-    "test": "node --test tests/unit",
+    "test": "node ./scripts/run-tests.js tests/unit",
     "test:live": "VCON_LIVE_TESTS=1 node --test tests/integration/codeforcesLive.test.js",
-    "test:all": "node --test",
+    "test:all": "node ./scripts/run-tests.js tests/unit tests/integration",
     "package": "npm run build:all && node ./scripts/package.js"
   },
   "dependencies": {
