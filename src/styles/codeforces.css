@@ -111,7 +111,7 @@ a:hover { text-decoration: underline; }
 
 /* -- Main Navigation Menu -- */
 .menu-box {
-    margin: 0 1em;
+    margin: 1px 1em 0;
     position: relative;
     padding-top: 0.5em;
     height: 2.5em;
