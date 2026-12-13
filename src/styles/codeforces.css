@@ -60,7 +60,7 @@ a:hover { text-decoration: underline; }
 /* ---- Header ---- */
 #header {
     min-height: 5em;
-    margin: 3px 1em;
+    margin: 0 1em;
 }
 
 .lang-chooser {
@@ -113,14 +113,15 @@ a:hover { text-decoration: underline; }
 .menu-box {
     margin: 0 1em;
     position: relative;
-    height: 3em;
+    padding-top: 0.5em;
+    height: 2.5em;
     line-height: 2.5em;
-
+    /* Codeforces sizes this box without the global border-box reset */
+    box-sizing: content-box;
 }
 
 .menu-list-container {
-    margin: 4px;
-    height: 100%;
+    margin: 0;
 }
 
 .menu-list {
@@ -134,9 +135,7 @@ a:hover { text-decoration: underline; }
     font-family: 'Cuprum', sans-serif !important;
     float: left;
     list-style: none;
-    margin-top: 0.5px;
     margin-right: 1.2em;
-    padding: 0 0 1px 0;
     position: relative;
     top: 5px;
 }
