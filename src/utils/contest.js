@@ -13,6 +13,7 @@ function getContestType(contestName, contestId) {
   if (name.includes('gym')) return 'gym';
   if (name.includes('educational')) return 'educational';
   if (name.includes('global')) return 'global';
+  if (isCombinedDiv1Div2Contest(contestName)) return 'combined';
   if (name.includes('div. 4') || name.includes('div 4')) return 'div4';
   if (name.includes('div. 3') || name.includes('div 3')) return 'div3';
   if (name.includes('div. 1') || name.includes('div 1')) return 'div1';
@@ -26,6 +27,7 @@ function getContestTypeLabel(type) {
     div2: 'Div. 2',
     div3: 'Div. 3',
     div4: 'Div. 4',
+    combined: 'Div. 1 + Div. 2',
     educational: 'Educational',
     global: 'Global',
     gym: 'Gym',
@@ -52,6 +54,11 @@ function getVirtualContestKey(contestId, startTimeSeconds) {
   return `${contestId}_${startTimeSeconds}`;
 }
 
+/** True for placeholder names produced before contest metadata was known. */
+function isPlaceholderContestName(name) {
+  return !name || /^(Gym )?Contest \d+$/.test(name);
+}
+
 function getVirtualStandingsUrl(contestId) {
   if (contestId >= 100000) {
     return `https://codeforces.com/gym/${contestId}/standings`;
@@ -66,5 +73,6 @@ export {
   getContestUrl,
   getProblemUrl,
   getVirtualContestKey,
-  getVirtualStandingsUrl
+  getVirtualStandingsUrl,
+  isPlaceholderContestName
 };
