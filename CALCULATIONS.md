@@ -34,6 +34,12 @@ Your final rank is determined by comparing your total points and penalty against
 
 $$\text{Simulated Rank} = 1 + \text{Count of official contestants who beat your score}$$
 
+Notes:
+* Only **official** rows (`participantType = CONTESTANT`) are compared; other virtual participants are ignored.
+* For each problem, the **first** accepted submission counts; later re-submissions are ignored.
+* Wrong attempts count only if they passed at least one test (`passedTestCount > 0`) and were not compilation errors.
+* Under CF rules ties in points share the rank (penalty is not used); under ICPC rules a lower penalty ranks ahead.
+
 ---
 
 ## 2. Expected Rank Model ($\text{Seed}$)
@@ -118,6 +124,8 @@ While (Low < High):
 Return Low
 ```
 
+There is no special case for rank 1: its performance is found by the same search (bounded by the 6000 upper limit), so a first place in a stronger field gives a higher number than a first place in a weaker one.
+
 ---
 
 ## 5. Recent Form vs. Historical Baseline
@@ -159,6 +167,27 @@ Codeforces restricts rated participation based on current rating and contest div
 
 > [!NOTE]
 > Even when marked as `(ineligible)`, the contestant's pure **Performance Rating ($R_{\text{perf}}$)** is still calculated against the official standings, allowing contestants to evaluate their strength against higher-tier divisions without distorting simulated rating progression.
+
+---
+
+## 7. Implementation Notes & Known Approximations
+
+### Compact contest summaries
+`contest.ratingChanges` returns every participant (often 20,000+ rows). The engine needs only:
+1. a **histogram** of participants' old ratings (`[rating, count]` pairs), with newcomers (`oldRating = 0`) counted separately, and
+2. the **contest adjustment** (Section 3, Step 4), computed once per possible newcomer default (1400 modern / 1500 legacy).
+
+`computeRatingSummary()` reduces the full list to that summary (a few KB) inside a background worker. Seeds rebuilt from the histogram are **bit-for-bit identical** to seeds computed from the full participant list (covered by unit tests), so predictions are unchanged while storage and CPU costs drop dramatically.
+
+### Pending ratings
+If a contest has no rating changes yet (it ended recently, or system testing is still running), the result is marked **pending** and recomputed on a later sync. A contest that still has no rating changes 3 days after it ended is treated as unrated.
+
+### Known approximations
+* **New accounts in the field (modern system, since June 2020).** Codeforces computes seeds from participants' *internal* ratings. For accounts with fewer than 6 rated contests, the internal rating is higher than the displayed one (by 900/550/300/150/50 after 1–5 contests). `contest.ratingChanges` only exposes displayed ratings and not the number of rated contests, so these participants are modelled at their displayed rating (newcomers with 0 use 1400). In fields with many new accounts (Div. 3/4) this makes the field look slightly weaker than it is, so predicted deltas and performance there can be a little **optimistic**.
+* **Division eligibility thresholds** are hand-coded from Codeforces announcements (Section 6). Unusual rounds (e.g. special team or sponsor rounds) may not match.
+* **Scoring simulation** reproduces standard CF and ICPC rules. Rounds with non-standard scoring (e.g. partial scores) are approximated.
+
+The live integration test (`npm run test:live`) compares predictions against real rating changes for a sample of official contests, with a tolerance.
 
 ---
 

@@ -23,9 +23,11 @@
   * **Peak Performance:** Highest performance rating achieved, displayed with official Codeforces rank colors and titles (e.g. *Candidate Master*, *Expert*).
   * **Last 5 Contests Average Performance & Rank:** Arithmetic mean of your 5 most recent contests with real-time trend indicators (`↗` / `↘`) comparing your recent form against your all-time historical baseline.
 
-* **Progressive Page-Based Loading:**
-  * Discovers all virtual participations and renders the table in under half a second.
-  * Prioritizes rank and rating calculations for the currently visible page first, while background workers enrich remaining history without blocking user interaction.
+* **Progressive, Lag-Free Loading:**
+  * Shows your cached history instantly, then syncs only new submissions from Codeforces.
+  * Calculates ranks and ratings for the visible page first, with a progress bar for the rest.
+  * Large standings and rating-change payloads are parsed in a background Web Worker and reduced to a few KB, so the page stays responsive even for huge rounds.
+  * Respects the Codeforces API limit (one request every 2 seconds, shared across tabs) with automatic retry and backoff. The first sync of a long history can take a few minutes. After that, everything is cached.
 
 * **Smart Filtering & Multi-Handle LRU Cache:**
   * Filter contests by Participation Type (*All*, *Virtual Only*, *Unrated Live Only*), Division (*Div. 1*, *Div. 2*, *Div. 3*, *Div. 4*, *Educational*, *Global*), Problems Solved, and Sort Order.
@@ -116,6 +118,23 @@ Run the single-command build for your browser:
 
 ---
 
+### Packaging for the Chrome Web Store / Firefox Add-ons
+```bash
+npm ci
+npm run package
+```
+This builds both browsers and writes `release/vcon-chrome-vX.Y.Z.zip`, `release/vcon-firefox-vX.Y.Z.zip`, and a source archive (`release/vcon-source-vX.Y.Z.zip`) for Firefox's source review.
+
+### Running Tests
+```bash
+npm test           # fast unit tests, no network
+npm run test:live  # optional: compares predictions with real Codeforces data
+```
+
+> **Note:** If you share one checkout between Windows and Linux/macOS, run `npm ci` on the OS you build on. Vite's native dependencies are platform-specific.
+
+---
+
 ### Development Mode
 To start a live development server:
 ```bash
@@ -128,7 +147,13 @@ npm run dev
 
 ## Mathematical Specification
 
-For a complete breakdown of scoring rules, seed evaluations, binary search root finding, and multi-tier rating adjustments, refer to **[CALCULATIONS.md](CALCULATIONS.md)**.
+For a complete breakdown of scoring rules, seed evaluations, binary search root finding, multi-tier rating adjustments, and known approximations, refer to **[CALCULATIONS.md](CALCULATIONS.md)**.
+
+---
+
+## Privacy
+
+Everything stays on your device. The extension only talks to `codeforces.com`, with no analytics or tracking. See **[PRIVACY.md](PRIVACY.md)**.
 
 ---
 
@@ -144,3 +169,5 @@ For a complete breakdown of scoring rules, seed evaluations, binary search root 
 ## License
 
 This project is open source and available under the [MIT License](LICENSE).
+
+*Codeforces Vcon is an independent project and is not affiliated with or endorsed by Codeforces.*
