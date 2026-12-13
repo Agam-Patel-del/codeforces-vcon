@@ -1,7 +1,9 @@
 AGENTS.md
+AGENT.md
 Agent.md
 agent.md
 skills/
+REVIEW_NOTES.md
 
 # Logs
 logs
@@ -31,6 +33,7 @@ dist-ssr/
 *.sw?
 
 # Extension builds
+release/
 *.crx
 *.zip
 *.pem

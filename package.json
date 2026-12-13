@@ -1,6 +1,6 @@
 {
   "name": "codeforces-virtual-contests",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Chrome and Firefox extension that adds virtual contest history and analytics to Codeforces",
@@ -21,7 +21,8 @@
     "preview": "vite preview",
     "test": "node --test tests/unit",
     "test:live": "VCON_LIVE_TESTS=1 node --test tests/integration/codeforcesLive.test.js",
-    "test:all": "node --test"
+    "test:all": "node --test",
+    "package": "npm run build:all && node ./scripts/package.js"
   },
   "dependencies": {
     "react": "^18.3.1",
@@ -30,5 +31,8 @@
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.4",
     "vite": "^5.4.14"
+  },
+  "engines": {
+    "node": ">=18"
   }
 }

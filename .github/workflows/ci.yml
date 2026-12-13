@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - run: npm ci
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build Chrome + Firefox
+        run: npm run build:all
+
+      - name: Lint Firefox build
+        if: matrix.node == 22
+        run: npx --yes web-ext@8 lint --source-dir dist/firefox --self-hosted
+
+      - name: Package
+        if: matrix.node == 22
+        run: node ./scripts/package.js
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.node == 22
+        with:
+          name: vcon-extension
+          path: release/*.zip
