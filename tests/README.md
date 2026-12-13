@@ -37,4 +37,7 @@ Optional env vars for live tests:
 
 - The live test uses real Codeforces API data for `ap2822334` and checks that discovery/enrichment produces a complete contest row and that rating predictions are in the expected ballpark.
 - The rating engine is a local approximation of Codeforces' rating system; live assertions use tolerances rather than exact equality.
-- The repo's `node_modules` in this workspace is a Windows-installed copy; `vite`/`esbuild` commands may fail on Linux unless dependencies are reinstalled for this platform. `node --test` works.
+- Unit tests call `configureApi({ minIntervalMs: 0 })` so the real 2.1 s Codeforces rate limit doesn't slow them down. Live tests keep the real limit.
+- Web Workers are not available under Node, so the worker tasks run in-thread through the same code path (`src/workers/tasks.js`).
+- `tests/unit/contestStore.test.js` runs the whole load → enrich → force refresh flow against a fake Codeforces API.
+- If `node_modules` was installed on another OS, `vite`/`esbuild` commands may fail until you run `npm ci` on this OS. `node --test` works either way.

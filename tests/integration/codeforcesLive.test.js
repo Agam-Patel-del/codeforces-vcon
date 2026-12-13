@@ -62,11 +62,8 @@ test('live rating prediction is close to Codeforces actual for ap2822334 history
   const sampleIndexes = [0, 1, 5, 10, 20, 40, history.length - 1].filter((i) => i >= 0 && i < history.length);
   for (const idx of sampleIndexes) {
     const entry = history[idx];
-    const changes = await api.getContestRatingChanges(entry.contestId);
-    await storage.setCachedContestRatingChanges(
-      entry.contestId,
-      changes.map((rc) => ({ oldRating: rc.oldRating, newRating: rc.newRating, rank: rc.rank }))
-    );
+    const summary = await api.getContestRatingSummary(entry.contestId);
+    await storage.setCachedRatingSummary(entry.contestId, summary);
 
     const prediction = await rating.predictRatingDelta(
       HANDLE,

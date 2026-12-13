@@ -102,3 +102,56 @@ test('display/internal rating conversion handles modern bonus', () => {
   assert.equal(getDisplayRating(1500, 0, false), 1500);
   assert.equal(getInternalRating(1500, 0, false), 1500);
 });
+
+test('compact rating summary reproduces the full-participant computation exactly', async () => {
+  const calc = await import('../../src/utils/ratingCalculator.js');
+  // Deterministic pseudo-random field with newcomers (oldRating 0).
+  let seed = 12345;
+  const rand = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const changes = Array.from({ length: 3000 }, (_, i) => {
+    const oldRating = rand() < 0.1 ? 0 : Math.round(800 + rand() * 2200);
+    return { oldRating, newRating: oldRating + Math.round(rand() * 60 - 30), rank: i + 1 };
+  });
+
+  const summary = calc.computeRatingSummary(changes);
+  assert.equal(summary.count, 3000);
+  assert.ok(summary.zeroCount > 0);
+  assert.ok(summary.hist.length < 3000);
+
+  for (const def of [calc.DEFAULT_RATING_MODERN, calc.DEFAULT_RATING_LEGACY]) {
+    const participants = changes.map(rc => ({ rating: rc.oldRating || def }));
+    const fullSeeds = calc.precomputeSeeds(participants);
+    const fullAdj = calc.computeContestAdjustment(fullSeeds, changes.map(rc => ({ rating: rc.oldRating || def, rank: rc.rank })));
+    const compactSeeds = calc.precomputeSeedsFromHistogram(calc.histogramWithDefault(summary, def));
+
+    assert.equal(summary.adjustments[def], fullAdj);
+    assert.deepEqual(Array.from(compactSeeds), Array.from(fullSeeds));
+
+    for (const rank of [1, 10, 500, 2999]) {
+      const a = calc.calculatePredictedDeltaFromSeeds(fullSeeds, 1600, rank, fullAdj);
+      const b = calc.calculatePredictedDeltaFromSeeds(compactSeeds, 1600, rank, summary.adjustments[def]);
+      assert.deepEqual(b, a);
+    }
+  }
+});
+
+test('performance rating for rank 1 is computed and stays within limits', async () => {
+  const calc = await import('../../src/utils/ratingCalculator.js');
+  const field = Array.from({ length: 2000 }, (_, i) => ({ rating: 800 + (i % 1300) }));
+  const seeds = calc.precomputeSeeds(field);
+  const perf1 = calc.calculatePerformanceRatingFromSeeds(seeds, 1, 0);
+  const perf2 = calc.calculatePerformanceRatingFromSeeds(seeds, 2, 0);
+  assert.ok(perf1 > perf2);
+  assert.ok(perf1 > 2100 && perf1 <= calc.MAX_RATING_LIMIT, `perf1=${perf1}`);
+});
+
+test('summary of an unrated contest has no adjustments and hasRealChanges=false', async () => {
+  const calc = await import('../../src/utils/ratingCalculator.js');
+  const summary = calc.computeRatingSummary([
+    { oldRating: 1500, newRating: 1500, rank: 1 },
+    { oldRating: 1600, newRating: 1600, rank: 2 }
+  ]);
+  assert.equal(summary.hasRealChanges, false);
+  assert.deepEqual(summary.adjustments, {});
+  assert.deepEqual(calc.computeRatingSummary([]).count, 0);
+});

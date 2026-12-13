@@ -28,6 +28,8 @@ test('contest utils classify contest types and URLs', () => {
   assert.equal(getContestType('Codeforces Round (Div. 3)', 100), 'div3');
   assert.equal(getContestType('Codeforces Round (Div. 1)', 100), 'div1');
   assert.equal(getContestType('Codeforces Round (Div. 2)', 100), 'div2');
+  assert.equal(getContestType('Codeforces Round 900 (Div. 1 + Div. 2)', 100), 'combined');
+  assert.equal(getContestTypeLabel('combined'), 'Div. 1 + Div. 2');
   assert.equal(getContestType('Some Gym Contest', 100), 'gym');
   assert.equal(getContestType('Random Name', 100001), 'gym');
   assert.equal(getContestType('Random Name', 100), 'other');
