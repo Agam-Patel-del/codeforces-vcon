@@ -55,7 +55,7 @@ function getEloWinProbByDiff(diff) {
 function precomputeSeeds(participants) {
   const counts = new Int32Array(RATING_RANGE_LEN);
   for (let i = 0; i < participants.length; i++) {
-    const r = Math.max(MIN_RATING_LIMIT, Math.min(MAX_RATING_LIMIT, Math.round(participants[i].rating)));
+    const r = Math.max(MIN_RATING_LIMIT, Math.min(MAX_RATING_LIMIT - 1, Math.round(participants[i].rating)));
     counts[r + RATING_OFFSET]++;
   }
 
@@ -66,15 +66,30 @@ function precomputeSeeds(participants) {
     }
   }
 
-  const seeds = new Float64Array(RATING_RANGE_LEN);
-  const numEntries = entries.length;
+  return precomputeSeedsFromHistogram(entries);
+}
 
+/**
+ * Precomputes seeds from a compact rating histogram.
+ *
+ * @param {Array<[number, number]>} entries - [rating, count] pairs
+ * @returns {Float64Array} Precomputed seed array
+ */
+function precomputeSeedsFromHistogram(entries) {
+  const numEntries = entries.length;
+  const ratings = new Int32Array(numEntries);
+  const counts = new Float64Array(numEntries);
+  for (let k = 0; k < numEntries; k++) {
+    ratings[k] = Math.max(MIN_RATING_LIMIT, Math.min(MAX_RATING_LIMIT - 1, Math.round(entries[k][0])));
+    counts[k] = entries[k][1];
+  }
+
+  const seeds = new Float64Array(RATING_RANGE_LEN);
   for (let rIdx = 0; rIdx < RATING_RANGE_LEN; rIdx++) {
     const R = rIdx - RATING_OFFSET;
     let s = 1;
     for (let k = 0; k < numEntries; k++) {
-      const entry = entries[k];
-      s += entry[1] * getEloWinProbByDiff(R - entry[0]);
+      s += counts[k] * getEloWinProbByDiff(R - ratings[k]);
     }
     seeds[rIdx] = s;
   }
@@ -204,7 +219,6 @@ function computeContestAdjustment(seeds, participantsWithRanks) {
  */
 function calculatePerformanceRatingFromSeeds(seeds, rank, adjustment = 0, selfRating = null) {
   if (!rank || rank <= 0) return null;
-  if (rank === 1) return 4000; // Rank 1 upper anchor
 
   let left = MIN_RATING_LIMIT;
   let right = MAX_RATING_LIMIT;
@@ -277,6 +291,84 @@ function calculatePredictedDelta(userRating, userRank, participants, adjustment 
   return calculatePredictedDeltaFromSeeds(seeds, userRating, userRank, adjustment);
 }
 
+// ==================== Compact Contest Summary ====================
+
+const DEFAULT_RATING_MODERN = 1400;
+const DEFAULT_RATING_LEGACY = 1500;
+
+function toHistogram(ratingList) {
+  const map = new Map();
+  for (const r of ratingList) {
+    map.set(r, (map.get(r) || 0) + 1);
+  }
+  return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
+}
+
+/**
+ * Reduces a full contest.ratingChanges list (tens of thousands of rows) to the
+ * few KB the engine actually needs: a rating histogram plus the precomputed
+ * contest adjustment for each possible "unrated newcomer" default.
+ *
+ * Participants whose oldRating is 0 (modern-system newcomers) are kept apart
+ * in zeroCount so the default rating can be applied later.
+ *
+ * @param {Array<{oldRating:number,newRating:number,rank:number}>} ratingChanges
+ * @returns {{count:number, hasRealChanges:boolean, zeroCount:number, hist:Array<[number,number]>, adjustments:Object<string,number>}}
+ */
+function computeRatingSummary(ratingChanges) {
+  const list = Array.isArray(ratingChanges) ? ratingChanges : [];
+  let hasRealChanges = false;
+  let zeroCount = 0;
+  const nonZero = [];
+  for (const rc of list) {
+    if (rc.oldRating !== rc.newRating) hasRealChanges = true;
+    if (!rc.oldRating) zeroCount++;
+    else nonZero.push(Math.round(rc.oldRating));
+  }
+
+  const summary = {
+    count: list.length,
+    hasRealChanges,
+    zeroCount,
+    hist: toHistogram(nonZero),
+    adjustments: {}
+  };
+
+  if (list.length === 0 || !hasRealChanges) return summary;
+
+  const hasRankData = list.some(rc => rc.rank && rc.rank > 0);
+  const defaults = zeroCount > 0 ? [DEFAULT_RATING_MODERN, DEFAULT_RATING_LEGACY] : [DEFAULT_RATING_MODERN];
+  for (const def of defaults) {
+    let adjustment = 0;
+    if (hasRankData) {
+      const seeds = precomputeSeedsFromHistogram(histogramWithDefault(summary, def));
+      const withRanks = [];
+      for (const rc of list) {
+        if (rc.rank && rc.rank > 0) withRanks.push({ rating: rc.oldRating ? rc.oldRating : def, rank: rc.rank });
+      }
+      adjustment = computeContestAdjustment(seeds, withRanks);
+    }
+    summary.adjustments[def] = adjustment;
+  }
+  if (zeroCount === 0) summary.adjustments[DEFAULT_RATING_LEGACY] = summary.adjustments[DEFAULT_RATING_MODERN];
+
+  return summary;
+}
+
+/**
+ * Returns the histogram with newcomers (oldRating 0) mapped to defaultRating.
+ */
+function histogramWithDefault(summary, defaultRating) {
+  if (!summary.zeroCount) return summary.hist;
+  const merged = summary.hist.map(e => [e[0], e[1]]);
+  const existing = merged.find(e => e[0] === defaultRating);
+  if (existing) existing[1] += summary.zeroCount;
+  else merged.push([defaultRating, summary.zeroCount]);
+  // Keep ascending order so floating-point summation matches precomputeSeeds exactly.
+  merged.sort((a, b) => a[0] - b[0]);
+  return merged;
+}
+
 // ==================== Display Rating Conversion ====================
 
 const UNAPPLIED_BONUS = [1400, 900, 550, 300, 150, 50];
@@ -326,6 +418,11 @@ export {
   MAX_RATING_LIMIT,
   getEloWinProbability,
   precomputeSeeds,
+  precomputeSeedsFromHistogram,
+  computeRatingSummary,
+  histogramWithDefault,
+  DEFAULT_RATING_MODERN,
+  DEFAULT_RATING_LEGACY,
   getSeed,
   rankToRating,
   computeContestAdjustment,
