@@ -1,80 +1,113 @@
+import { detectAuthFromDocument } from '../utils/authDetect.js';
+
+/**
+ * Storage layout (schema v5)
+ * --------------------------
+ * Small global values live under fixed keys (KEYS). Per-handle and
+ * per-contest data live under their own prefixed keys (PREFIXES) so a write
+ * only re-serializes the item that changed, never a giant map of everything.
+ *
+ * Handles are case-insensitive on Codeforces, so per-handle keys use the
+ * lower-cased handle.
+ */
+const SCHEMA_VERSION = 5;
+
 const KEYS = {
+  SCHEMA_VERSION: 'cf_schema_version',
   HANDLE: 'cf_handle',
   AUTH_HANDLE: 'cf_auth_handle',
   AUTH_CLASS: 'cf_auth_class',
+  AUTH_CHECKED_AT: 'cf_auth_checked_at',
   CONTEST_LIST: 'cf_contest_list',
+  CONTEST_LIST_FETCHED_AT: 'cf_contest_list_fetched_at',
   GYM_METADATA: 'cf_gym_metadata',
-  VIRTUAL_CONTESTS: 'cf_virtual_contests_v4',
-  RATING_HISTORY: 'cf_rating_history',
-  CONTEST_RATING_CHANGES: 'cf_rating_changes_v4',
   LAST_SYNC: 'cf_last_sync',
   HANDLE_LRU: 'cf_handle_lru',
-  OFFICIAL_SOLVES: 'cf_official_solves',
   CONTEST_PROBLEM_COUNTS: 'cf_contest_problem_counts',
-  PERFORMANCE_RATINGS: 'cf_performance_ratings_v4',
+  CONTEST_PROBLEM_COUNTS_FETCHED_AT: 'cf_contest_problem_counts_fetched_at'
+};
+
+const PREFIXES = {
+  VIRTUAL_CONTESTS: 'cf_vc_v5:',
+  RATING_HISTORY: 'cf_rh_v5:',
+  ALL_SOLVED: 'cf_solved_v5:',
+  USER_SUBMISSIONS: 'cf_subs_v5:',
+  RATING_SUMMARY: 'cf_rs_v5:'
+};
+
+const PER_HANDLE_PREFIXES = [
+  PREFIXES.VIRTUAL_CONTESTS,
+  PREFIXES.RATING_HISTORY,
+  PREFIXES.ALL_SOLVED,
+  PREFIXES.USER_SUBMISSIONS
+];
+
+// Legacy (schema <= 4) keys that held maps of every handle / contest.
+const LEGACY = {
+  VIRTUAL_CONTESTS: 'cf_virtual_contests_v4',
+  RATING_HISTORY: 'cf_rating_history',
   ALL_SOLVED: 'cf_all_solved'
 };
 
 const MAX_CACHED_HANDLES = 25;
 
-// Automatically purge any obsolete/old version storage keys
-function purgeLegacyStorageKeys() {
-  const currentKeySet = new Set(Object.values(KEYS));
-
-  try {
-    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-      chrome.storage.local.get(null, (allData) => {
-        if (!allData) return;
-        const keysToRemove = Object.keys(allData).filter(
-          k => k.startsWith('cf_') && !currentKeySet.has(k)
-        );
-        if (keysToRemove.length > 0) {
-          chrome.storage.local.remove(keysToRemove, () => {});
-        }
-      });
-    } else if (typeof localStorage !== 'undefined') {
-      const keysToRemove = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && k.startsWith('cf_') && !currentKeySet.has(k)) {
-          keysToRemove.push(k);
-        }
-      }
-      keysToRemove.forEach(k => localStorage.removeItem(k));
-    }
-  } catch (e) {}
+function handleKey(handle) {
+  return String(handle || '').trim().toLowerCase();
 }
 
-purgeLegacyStorageKeys();
+// ---------------------------------------------------------------------------
+// Backend: chrome.storage.local, falling back to localStorage.
+// ---------------------------------------------------------------------------
+function hasChromeStorage() {
+  return typeof chrome !== 'undefined' && chrome && chrome.storage && chrome.storage.local;
+}
 
-function getStorage() {
-  if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-    return chrome.storage.local;
+function lastErrorMessage() {
+  try {
+    return hasChromeStorage() && chrome.runtime && chrome.runtime.lastError
+      ? chrome.runtime.lastError.message
+      : null;
+  } catch (e) {
+    return null;
   }
-  
+}
+
+function safeParse(raw) {
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    return raw;
+  }
+}
+
+function localStorageBackend() {
   return {
     get: (keys, callback) => {
       const result = {};
-      if (typeof keys === 'string') {
-        const val = localStorage.getItem(keys);
-        if (val) result[keys] = JSON.parse(val);
-      } else if (Array.isArray(keys)) {
-        keys.forEach(k => {
-          const val = localStorage.getItem(k);
-          if (val) result[k] = JSON.parse(val);
-        });
+      if (keys === null || keys === undefined) {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k !== null) result[k] = safeParse(localStorage.getItem(k));
+        }
       } else {
-        Object.keys(keys).forEach(k => {
+        const list = typeof keys === 'string' ? [keys] : (Array.isArray(keys) ? keys : Object.keys(keys));
+        list.forEach(k => {
           const val = localStorage.getItem(k);
-          result[k] = val ? JSON.parse(val) : keys[k];
+          if (val !== null) result[k] = safeParse(val);
+          else if (!Array.isArray(keys) && typeof keys === 'object') result[k] = keys[k];
         });
       }
       callback(result);
     },
     set: (items, callback) => {
       Object.entries(items).forEach(([key, value]) => {
-        localStorage.setItem(key, JSON.stringify(value));
+        if (value === undefined) localStorage.removeItem(key);
+        else localStorage.setItem(key, JSON.stringify(value));
       });
+      if (callback) callback();
+    },
+    remove: (keys, callback) => {
+      (Array.isArray(keys) ? keys : [keys]).forEach(k => localStorage.removeItem(k));
       if (callback) callback();
     },
     clear: (callback) => {
@@ -84,89 +117,213 @@ function getStorage() {
   };
 }
 
-async function get(key) {
+function getStorage() {
+  return hasChromeStorage() ? chrome.storage.local : localStorageBackend();
+}
+
+function rawGet(keys) {
   return new Promise(resolve => {
-    getStorage().get([key], result => resolve(result[key]));
+    getStorage().get(keys, result => resolve(result || {}));
   });
+}
+
+function rawSet(items) {
+  return new Promise(resolve => {
+    getStorage().set(items, () => {
+      const err = lastErrorMessage();
+      if (err) console.warn('[vcon] storage write failed:', err);
+      resolve();
+    });
+  });
+}
+
+function rawRemove(keys) {
+  return new Promise(resolve => {
+    const list = Array.isArray(keys) ? keys : [keys];
+    if (list.length === 0) return resolve();
+    getStorage().remove(list, () => resolve());
+  });
+}
+
+async function rawGetAllKeys() {
+  const local = getStorage();
+  if (typeof local.getKeys === 'function') {
+    try {
+      const keys = await local.getKeys();
+      if (Array.isArray(keys)) return keys;
+    } catch (e) { /* fall through */ }
+  }
+  return Object.keys(await rawGet(null));
+}
+
+// ---------------------------------------------------------------------------
+// One-time migration from schema <= 4 + purge of obsolete cf_* keys.
+// Runs only when the stored schema version is older than SCHEMA_VERSION, so
+// normal page loads never read the whole storage area.
+// ---------------------------------------------------------------------------
+function isKnownKey(key) {
+  if (Object.values(KEYS).includes(key)) return true;
+  return Object.values(PREFIXES).some(p => key.startsWith(p));
+}
+
+async function migrateAndPurge() {
+  const versionData = await rawGet([KEYS.SCHEMA_VERSION]);
+  if (versionData[KEYS.SCHEMA_VERSION] === SCHEMA_VERSION) return;
+
+  try {
+    const legacy = await rawGet([LEGACY.VIRTUAL_CONTESTS, LEGACY.RATING_HISTORY, LEGACY.ALL_SOLVED]);
+    const writes = {};
+    const moveMap = (map, prefix, pickBetter) => {
+      if (!map || typeof map !== 'object' || Array.isArray(map)) return;
+      for (const [handle, value] of Object.entries(map)) {
+        if (value == null) continue;
+        const key = prefix + handleKey(handle);
+        writes[key] = writes[key] !== undefined ? pickBetter(writes[key], value) : value;
+      }
+    };
+    const longer = (a, b) => ((Array.isArray(b) ? b.length : 0) > (Array.isArray(a) ? a.length : 0) ? b : a);
+    moveMap(legacy[LEGACY.VIRTUAL_CONTESTS], PREFIXES.VIRTUAL_CONTESTS, longer);
+    moveMap(legacy[LEGACY.RATING_HISTORY], PREFIXES.RATING_HISTORY, longer);
+    moveMap(legacy[LEGACY.ALL_SOLVED], PREFIXES.ALL_SOLVED, longer);
+    if (Object.keys(writes).length > 0) await rawSet(writes);
+
+    const lruData = await rawGet([KEYS.HANDLE_LRU]);
+    if (Array.isArray(lruData[KEYS.HANDLE_LRU])) {
+      const seen = new Set();
+      const lru = [];
+      for (const h of lruData[KEYS.HANDLE_LRU]) {
+        const k = handleKey(h);
+        if (k && !seen.has(k)) { seen.add(k); lru.push(k); }
+      }
+      await rawSet({ [KEYS.HANDLE_LRU]: lru });
+    }
+
+    const allKeys = await rawGetAllKeys();
+    const obsolete = allKeys.filter(k => k.startsWith('cf_') && !isKnownKey(k));
+    await rawRemove(obsolete);
+  } catch (e) {
+    console.warn('[vcon] storage migration failed; continuing with fresh cache', e);
+  }
+  await rawSet({ [KEYS.SCHEMA_VERSION]: SCHEMA_VERSION });
+}
+
+let readyPromise = null;
+function storageReady() {
+  if (!readyPromise) {
+    readyPromise = migrateAndPurge().catch(() => {});
+  }
+  return readyPromise;
+}
+storageReady();
+
+// ---------------------------------------------------------------------------
+// Primitive helpers
+// ---------------------------------------------------------------------------
+async function get(key) {
+  await storageReady();
+  const result = await rawGet([key]);
+  return result[key];
 }
 
 async function set(key, value) {
-  return new Promise(resolve => {
-    getStorage().set({ [key]: value }, () => resolve());
-  });
+  await storageReady();
+  if (value === null || value === undefined) {
+    return rawRemove([key]);
+  }
+  return rawSet({ [key]: value });
 }
 
+async function remove(keys) {
+  await storageReady();
+  return rawRemove(keys);
+}
+
+// Serializes read-modify-write cycles per key so concurrent updates never
+// overwrite each other.
+const keyQueues = new Map();
+function updateKey(key, updater) {
+  const previous = keyQueues.get(key) || Promise.resolve();
+  const next = previous.then(async () => {
+    const current = await get(key);
+    const updated = await updater(current);
+    await set(key, updated);
+    return updated;
+  });
+  const settled = next.catch(() => {});
+  keyQueues.set(key, settled);
+  settled.then(() => {
+    if (keyQueues.get(key) === settled) keyQueues.delete(key);
+  });
+  return next;
+}
+
+// ---------------------------------------------------------------------------
+// Handle + LRU
+// ---------------------------------------------------------------------------
 async function getHandle() {
   return get(KEYS.HANDLE);
 }
 
-async function updateLRU(handle) {
-  if (!handle) return;
-  const primaryHandle = await getHandle();
-  let lru = await get(KEYS.HANDLE_LRU) || [];
-  
-  // Remove if exists
-  lru = lru.filter(h => h.toLowerCase() !== handle.toLowerCase());
-  
-  // Add to front
-  lru.unshift(handle);
-  
-  // If exceeds max, evict the oldest that is NOT the primary handle
-  while (lru.length > MAX_CACHED_HANDLES) {
-    let indexToEvict = -1;
-    for (let i = lru.length - 1; i >= 0; i--) {
-      if (!primaryHandle || lru[i].toLowerCase() !== primaryHandle.toLowerCase()) {
-        indexToEvict = i;
-        break;
-      }
-    }
-    
-    if (indexToEvict !== -1) {
-      const evicted = lru.splice(indexToEvict, 1)[0];
-      await evictHandleData(evicted);
-    } else {
-      break; // Only primary handle(s) left, avoid infinite loop
-    }
-  }
-  
-  await set(KEYS.HANDLE_LRU, lru);
+async function evictHandleData(handle) {
+  const hk = handleKey(handle);
+  if (!hk) return;
+  await remove(PER_HANDLE_PREFIXES.map(p => p + hk));
 }
 
-async function evictHandleData(handle) {
-  // Evict from virtual contests
-  const virtualData = await get(KEYS.VIRTUAL_CONTESTS) || {};
-  if (virtualData[handle]) {
-    delete virtualData[handle];
-    await set(KEYS.VIRTUAL_CONTESTS, virtualData);
-  }
-  
-  // Evict from rating history
-  const ratingData = await get(KEYS.RATING_HISTORY) || {};
-  if (ratingData[handle]) {
-    delete ratingData[handle];
-    await set(KEYS.RATING_HISTORY, ratingData);
-  }
-  // Evict from official solves
-  const officialData = await get(KEYS.OFFICIAL_SOLVES) || {};
-  if (officialData[handle]) {
-    delete officialData[handle];
-    await set(KEYS.OFFICIAL_SOLVES, officialData);
+/**
+ * Marks a handle as recently used. Call once per handle load (not on every
+ * read). Evicts the least-recently-used non-primary handles beyond the cap.
+ */
+async function touchHandle(handle) {
+  const hk = handleKey(handle);
+  if (!hk) return;
+  const primary = handleKey(await getHandle());
+  const evicted = [];
+  await updateKey(KEYS.HANDLE_LRU, (current) => {
+    let lru = (Array.isArray(current) ? current : []).map(handleKey).filter(h => h && h !== hk);
+    lru.unshift(hk);
+    while (lru.length > MAX_CACHED_HANDLES) {
+      let indexToEvict = -1;
+      for (let i = lru.length - 1; i >= 0; i--) {
+        if (lru[i] !== primary && lru[i] !== hk) {
+          indexToEvict = i;
+          break;
+        }
+      }
+      if (indexToEvict === -1) break;
+      evicted.push(lru.splice(indexToEvict, 1)[0]);
+    }
+    return lru;
+  });
+  for (const h of evicted) {
+    await evictHandleData(h);
   }
 }
 
 async function setHandle(handle) {
-  if (handle) {
-    await updateLRU(handle);
-  }
-  return set(KEYS.HANDLE, handle);
+  await set(KEYS.HANDLE, handle || null);
+  if (handle) await touchHandle(handle);
 }
 
+/** Removes everything cached for one handle (used by Force Refresh). */
+async function clearHandleData(handle) {
+  await evictHandleData(handle);
+}
+
+// ---------------------------------------------------------------------------
+// Contest list / gym metadata / problem counts
+// ---------------------------------------------------------------------------
 async function getCachedContestList() {
   return get(KEYS.CONTEST_LIST);
 }
 
+async function getContestListFetchedAt() {
+  return (await get(KEYS.CONTEST_LIST_FETCHED_AT)) || 0;
+}
+
 async function setCachedContestList(contests) {
-  return set(KEYS.CONTEST_LIST, contests);
+  await set(KEYS.CONTEST_LIST, contests);
+  await set(KEYS.CONTEST_LIST_FETCHED_AT, Date.now());
 }
 
 async function getCachedGymMetadata() {
@@ -175,62 +332,96 @@ async function getCachedGymMetadata() {
 
 async function setCachedGymMetadataItem(contestId, metadata) {
   if (!contestId || !metadata) return;
-  const map = (await get(KEYS.GYM_METADATA)) || {};
-  map[contestId] = {
-    name: metadata.name,
-    startTimeSeconds: metadata.startTimeSeconds,
-    durationSeconds: metadata.durationSeconds
-  };
-  return set(KEYS.GYM_METADATA, map);
+  await updateKey(KEYS.GYM_METADATA, (current) => {
+    const map = current && typeof current === 'object' ? current : {};
+    map[contestId] = {
+      name: metadata.name,
+      startTimeSeconds: metadata.startTimeSeconds,
+      durationSeconds: metadata.durationSeconds
+    };
+    return map;
+  });
 }
 
+async function getCachedContestProblemCounts() {
+  return get(KEYS.CONTEST_PROBLEM_COUNTS);
+}
+
+async function getProblemCountsFetchedAt() {
+  return (await get(KEYS.CONTEST_PROBLEM_COUNTS_FETCHED_AT)) || 0;
+}
+
+async function setCachedContestProblemCounts(counts) {
+  await set(KEYS.CONTEST_PROBLEM_COUNTS, counts);
+  await set(KEYS.CONTEST_PROBLEM_COUNTS_FETCHED_AT, Date.now());
+}
+
+// ---------------------------------------------------------------------------
+// Per-handle data
+// ---------------------------------------------------------------------------
 async function getCachedVirtualContests(handle) {
-  if (handle) await updateLRU(handle);
-  const data = await get(KEYS.VIRTUAL_CONTESTS) || {};
-  return data[handle];
+  return get(PREFIXES.VIRTUAL_CONTESTS + handleKey(handle));
 }
 
 async function setCachedVirtualContests(handle, data) {
-  const allData = await get(KEYS.VIRTUAL_CONTESTS) || {};
-  allData[handle] = data;
-  return set(KEYS.VIRTUAL_CONTESTS, allData);
+  return set(PREFIXES.VIRTUAL_CONTESTS + handleKey(handle), data);
+}
+
+/**
+ * Merges contest rows into the cached list for a handle (by `key`), safely
+ * serialized against other writers.
+ */
+async function mergeCachedVirtualContests(handle, rows) {
+  if (!rows || rows.length === 0) return;
+  await updateKey(PREFIXES.VIRTUAL_CONTESTS + handleKey(handle), (current) => {
+    const map = new Map((Array.isArray(current) ? current : []).map(c => [c.key, c]));
+    for (const row of rows) map.set(row.key, row);
+    return Array.from(map.values());
+  });
 }
 
 async function getCachedRatingHistory(handle) {
-  if (handle) await updateLRU(handle);
-  const data = await get(KEYS.RATING_HISTORY) || {};
-  return data[handle];
+  return get(PREFIXES.RATING_HISTORY + handleKey(handle));
 }
 
 async function setCachedRatingHistory(handle, history) {
-  const allData = await get(KEYS.RATING_HISTORY) || {};
-  allData[handle] = history;
-  return set(KEYS.RATING_HISTORY, allData);
+  return set(PREFIXES.RATING_HISTORY + handleKey(handle), history);
 }
 
-async function getCachedContestRatingChanges(contestId) {
-  const data = await get(KEYS.CONTEST_RATING_CHANGES) || {};
-  return data[contestId];
+async function getCachedAllSolved(handle) {
+  return (await get(PREFIXES.ALL_SOLVED + handleKey(handle))) || [];
 }
 
-async function getCachedOfficialSolves(handle) {
-  if (handle) await updateLRU(handle);
-  const data = await get(KEYS.OFFICIAL_SOLVES) || {};
-  return data[handle];
+async function setCachedAllSolved(handle, solvedList) {
+  return set(PREFIXES.ALL_SOLVED + handleKey(handle), solvedList);
 }
 
-async function setCachedOfficialSolves(handle, solves) {
-  const allData = await get(KEYS.OFFICIAL_SOLVES) || {};
-  allData[handle] = solves;
-  return set(KEYS.OFFICIAL_SOLVES, allData);
+/**
+ * Incremental user.status sync state:
+ * { watermark, participations: [slim submissions], canonicalHandle, fetchedAt }
+ */
+async function getCachedUserSubmissions(handle) {
+  return get(PREFIXES.USER_SUBMISSIONS + handleKey(handle));
 }
 
-async function setCachedContestRatingChanges(contestId, changes) {
-  const allData = await get(KEYS.CONTEST_RATING_CHANGES) || {};
-  allData[contestId] = changes;
-  return set(KEYS.CONTEST_RATING_CHANGES, allData);
+async function setCachedUserSubmissions(handle, state) {
+  return set(PREFIXES.USER_SUBMISSIONS + handleKey(handle), state);
 }
 
+// ---------------------------------------------------------------------------
+// Per-contest rating summary (immutable once a contest is rated)
+// ---------------------------------------------------------------------------
+async function getCachedRatingSummary(contestId) {
+  return get(PREFIXES.RATING_SUMMARY + contestId);
+}
+
+async function setCachedRatingSummary(contestId, summary) {
+  return set(PREFIXES.RATING_SUMMARY + contestId, summary);
+}
+
+// ---------------------------------------------------------------------------
+// Misc
+// ---------------------------------------------------------------------------
 async function getLastSyncTime() {
   return get(KEYS.LAST_SYNC);
 }
@@ -240,153 +431,116 @@ async function setLastSyncTime(timestamp = Date.now()) {
 }
 
 async function clearCache() {
-  return new Promise(resolve => {
+  await storageReady();
+  await new Promise(resolve => {
     getStorage().clear(() => resolve());
   });
+  // Keep the schema marker so the next load doesn't re-run the migration scan.
+  await rawSet({ [KEYS.SCHEMA_VERSION]: SCHEMA_VERSION });
 }
 
 async function getAuthHandle() {
-  const cached = await get(KEYS.AUTH_HANDLE);
-  return cached || null;
+  return (await get(KEYS.AUTH_HANDLE)) || null;
 }
 
 async function setAuthHandle(handle) {
-  return set(KEYS.AUTH_HANDLE, handle);
+  return set(KEYS.AUTH_HANDLE, handle || null);
 }
 
 async function getAuthClass() {
-  const cached = await get(KEYS.AUTH_CLASS);
-  return cached || null;
+  return (await get(KEYS.AUTH_CLASS)) || null;
 }
 
 async function setAuthClass(cls) {
-  return set(KEYS.AUTH_CLASS, cls);
+  return set(KEYS.AUTH_CLASS, cls || null);
 }
 
-async function syncAuthFromCodeforces() {
+// The extension page re-checks login state with Codeforces at most this
+// often; the content script keeps it fresh while the user browses CF.
+const AUTH_RECHECK_MS = 5 * 60 * 1000;
+let authSyncInFlight = null;
+
+async function performAuthSync() {
+  if (typeof fetch === 'undefined' || typeof DOMParser === 'undefined') return null;
+  if (typeof navigator !== 'undefined' && navigator && navigator.onLine === false) return null;
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = setTimeout(() => controller && controller.abort(), 8000);
   try {
-    if (typeof fetch === 'undefined') return null;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
-
     const response = await fetch('https://codeforces.com/', {
       credentials: 'include',
       cache: 'no-cache',
-      signal: controller.signal
-    }).finally(() => clearTimeout(timeoutId));
+      signal: controller ? controller.signal : undefined
+    });
     if (!response.ok) return null;
     const html = await response.text();
-    if (typeof DOMParser === 'undefined') return null;
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(html, 'text/html');
-    const langChooser = doc.querySelector('.lang-chooser') || doc.querySelector('#header');
-    if (!langChooser) return null;
-
-    const logoutLink = doc.querySelector('.lang-chooser a[href*="logout"], #header a[href*="logout"], a[href*="logout"]');
-    if (logoutLink) {
-      const profileLink = doc.querySelector('.lang-chooser a[href*="/profile/"], #header a[href*="/profile/"]');
-      if (profileLink) {
-        let handle = null;
-        const href = profileLink.getAttribute('href') || '';
-        const match = href.match(/\/profile\/([^\/\?#]+)/);
-        if (match) {
-          handle = match[1].trim();
-        } else {
-          handle = profileLink.textContent.trim();
-        }
-        if (handle && !['register', 'enter', 'login'].includes(handle.toLowerCase())) {
-          const userClass = profileLink.className || '';
-          await setAuthHandle(handle);
-          await setAuthClass(userClass);
-          if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-            chrome.storage.local.set({ cf_auth_handle: handle, cf_auth_class: userClass });
-          }
-          return { handle, userClass };
-        }
-      }
-    } else {
-      const enterLink = doc.querySelector('.lang-chooser a[href*="enter"], #header a[href*="enter"], .lang-chooser a[href*="register"]');
-      if (enterLink) {
-        await setAuthHandle(null);
-        await setAuthClass(null);
-        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-          chrome.storage.local.set({ cf_auth_handle: null, cf_auth_class: null });
-        }
-        return { handle: null, userClass: null };
-      }
-    }
-  } catch (e) {
-    // Graceful fallback on network/CORS error
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const auth = detectAuthFromDocument(doc);
+    if (!auth) return null;
+    await setAuthHandle(auth.handle);
+    await setAuthClass(auth.userClass);
+    return auth;
+  } finally {
+    clearTimeout(timeoutId);
   }
-  return null;
 }
 
-async function getCachedContestProblemCounts() {
-  return get(KEYS.CONTEST_PROBLEM_COUNTS);
-}
-
-async function setCachedContestProblemCounts(counts) {
-  return set(KEYS.CONTEST_PROBLEM_COUNTS, counts);
-}
-
-async function getCachedPerformanceRatingMap() {
-  return (await get(KEYS.PERFORMANCE_RATINGS)) || {};
-}
-
-async function getCachedPerformanceRating(contestId, rank) {
-  const map = await getCachedPerformanceRatingMap();
-  const key = `${contestId}_${rank}`;
-  return map[key];
-}
-
-async function setCachedPerformanceRating(contestId, rank, perf) {
-  const map = await getCachedPerformanceRatingMap();
-  const key = `${contestId}_${rank}`;
-  map[key] = perf;
-  return set(KEYS.PERFORMANCE_RATINGS, map);
-}
-
-async function getCachedAllSolved(handle) {
-  if (handle) await updateLRU(handle);
-  const data = await get(KEYS.ALL_SOLVED) || {};
-  return data[handle] || [];
-}
-
-async function setCachedAllSolved(handle, solvedList) {
-  const allData = await get(KEYS.ALL_SOLVED) || {};
-  allData[handle] = solvedList;
-  return set(KEYS.ALL_SOLVED, allData);
+/**
+ * Re-checks the logged-in Codeforces user by loading the CF home page.
+ * Throttled (AUTH_RECHECK_MS) and de-duplicated; pass { force: true } to bypass.
+ */
+async function syncAuthFromCodeforces({ force = false } = {}) {
+  try {
+    if (!force) {
+      const lastChecked = (await get(KEYS.AUTH_CHECKED_AT)) || 0;
+      if (Date.now() - lastChecked < AUTH_RECHECK_MS) return null;
+    }
+    if (authSyncInFlight) return authSyncInFlight;
+    await set(KEYS.AUTH_CHECKED_AT, Date.now());
+    authSyncInFlight = performAuthSync().catch(() => null).finally(() => {
+      authSyncInFlight = null;
+    });
+    return authSyncInFlight;
+  } catch (e) {
+    return null;
+  }
 }
 
 export {
+  KEYS,
+  PREFIXES,
+  SCHEMA_VERSION,
+  MAX_CACHED_HANDLES,
+  handleKey,
+  storageReady,
   getHandle,
   setHandle,
+  touchHandle,
+  clearHandleData,
   getAuthHandle,
   setAuthHandle,
   getAuthClass,
   setAuthClass,
   syncAuthFromCodeforces,
   getCachedContestList,
+  getContestListFetchedAt,
   setCachedContestList,
   getCachedGymMetadata,
   setCachedGymMetadataItem,
   getCachedVirtualContests,
   setCachedVirtualContests,
+  mergeCachedVirtualContests,
   getCachedRatingHistory,
   setCachedRatingHistory,
-  getCachedContestRatingChanges,
-  setCachedContestRatingChanges,
-  getCachedOfficialSolves,
-  setCachedOfficialSolves,
+  getCachedRatingSummary,
+  setCachedRatingSummary,
   getCachedContestProblemCounts,
+  getProblemCountsFetchedAt,
   setCachedContestProblemCounts,
-  getCachedPerformanceRatingMap,
-  getCachedPerformanceRating,
-  setCachedPerformanceRating,
   getCachedAllSolved,
   setCachedAllSolved,
+  getCachedUserSubmissions,
+  setCachedUserSubmissions,
   getLastSyncTime,
   setLastSyncTime,
   clearCache
