@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useSyncExternalStore } from 'react';
 import CodeforcesHeader from '../components/CodeforcesHeader.jsx';
 import HandleInput from '../components/HandleInput.jsx';
 import ContestStats from '../components/ContestStats.jsx';
@@ -8,37 +8,25 @@ import VirtualContestTable from '../components/VirtualContestTable.jsx';
 import Pagination from '../components/Pagination.jsx';
 import LoadingState from '../components/LoadingState.jsx';
 import ErrorState from '../components/ErrorState.jsx';
-import { 
-  loadFromCache, 
-  loadOrDiscoverContests, 
-  enrichSingleContest 
-} from '../services/virtualContestService.js';
-import { 
-  getHandle, 
-  setHandle as saveHandleToStorage,
-  getLastSyncTime,
-  clearCache,
-  setCachedVirtualContests,
-  setCachedRatingHistory,
-  setCachedAllSolved
-} from '../services/storageService.js';
+import SyncStatus from '../components/SyncStatus.jsx';
+import * as contestStore from '../services/contestStore.js';
+import { isPendingEnrichment } from '../services/virtualContestService.js';
 import { getContestType, isCombinedDiv1Div2Contest } from '../utils/contest.js';
 import { formatDateTime } from '../utils/dates.js';
 
 const ITEMS_PER_PAGE = 50;
 
-function VirtualContests({ cacheOnly = false }) {
-  const [handle, setHandleState] = useState('');
-  const [contests, setContests] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [loadingMessage, setLoadingMessage] = useState('');
-  const [loadingProgress, setLoadingProgress] = useState({});
-  const [error, setError] = useState(null);
-  const [warning, setWarning] = useState(null);
-  const [lastSync, setLastSync] = useState(null);
-
-  const contestMapRef = useRef(new Map());
-  const contestsRef = useRef([]);
+function VirtualContests() {
+  const {
+    handle,
+    contests,
+    loading,
+    error,
+    warning,
+    lastSync,
+    syncing
+  } = useSyncExternalStore(contestStore.subscribe, contestStore.getSnapshot, contestStore.getSnapshot);
+  const [dismissedWarning, setDismissedWarning] = useState(null);
 
   // Filters
   const [typeFilter, setTypeFilter] = useState('all');
@@ -48,110 +36,19 @@ function VirtualContests({ cacheOnly = false }) {
   const [search, setSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
 
-  // Initialize handle and load instantly from storage/discovery
+  // Load the stored handle once per session (no-op when coming back from a
+  // details page: the store still holds everything in memory).
   useEffect(() => {
-    const init = async () => {
-      const storedHandle = await getHandle();
-      if (storedHandle) {
-        setHandleState(storedHandle);
-
-        // Load instantly from cache if available so UI renders immediately
-        try {
-          const cached = await loadFromCache(storedHandle);
-          if (cached && cached.contests.length > 0) {
-            contestMapRef.current = cached.contestMap || new Map();
-            contestsRef.current = cached.contests;
-            setContests(cached.contests);
-            setLastSync(cached.lastSync);
-          }
-        } catch (e) {
-          // Cache load failed, fall through to network fetch
-        }
-
-        // If navigating back from contest detail page, skip network fetch completely
-        if (cacheOnly) {
-          return;
-        }
-
-        // On browser reload or fresh page open, check network for new contests
-        fetchData(storedHandle, false);
-      }
-    };
-    init();
+    contestStore.init();
   }, []);
-
-  const fetchData = async (targetHandle, forceRefresh = false) => {
-    if (!targetHandle) return;
-
-    await saveHandleToStorage(targetHandle);
-
-    // Show loading spinner only if no data is currently displayed
-    const hasExistingData = (contestsRef.current && contestsRef.current.length > 0);
-    if (!hasExistingData) {
-      setLoading(true);
-      setLoadingMessage('Discovering virtual contests...');
-      setLoadingProgress({});
-    }
-    setError(null);
-    setWarning(null);
-
-    try {
-      const result = await loadOrDiscoverContests(targetHandle);
-      contestMapRef.current = result.contestMap || new Map();
-      contestsRef.current = result.contests || [];
-      setContests(result.contests || []);
-      setLastSync(result.lastSync || Date.now());
-    } catch (err) {
-      // On failure, try to fall back to cached data + warning instead of a blocking error
-      try {
-        const cachedFallback = await loadFromCache(targetHandle);
-        const hasCached = cachedFallback && cachedFallback.contests.length > 0;
-        const alreadyHasData = (contestsRef.current && contestsRef.current.length > 0);
-
-        if (alreadyHasData || hasCached) {
-          if (!alreadyHasData && hasCached) {
-            contestMapRef.current = cachedFallback.contestMap || new Map();
-            contestsRef.current = cachedFallback.contests;
-            setContests(cachedFallback.contests);
-            setLastSync(cachedFallback.lastSync);
-          }
-          setWarning(err.message || 'Failed to fetch latest data. Showing cached data.');
-        } else {
-          setError(err.message || 'An unknown error occurred');
-        }
-      } catch (cacheErr) {
-        if (contestsRef.current && contestsRef.current.length > 0) {
-          setWarning(err.message || 'Failed to fetch latest data. Showing cached data.');
-        } else {
-          setError(err.message || 'An unknown error occurred');
-        }
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleLoad = (newHandle) => {
     if (!newHandle) return;
-    setHandleState(newHandle);
-    contestsRef.current = [];
-    setContests([]);
-    fetchData(newHandle, true);
+    contestStore.loadHandle(newHandle);
   };
 
-  const handleForceRefresh = async () => {
-    if (!handle) return;
-    try {
-      await setCachedVirtualContests(handle, null);
-      await setCachedRatingHistory(handle, null);
-      await setCachedAllSolved(handle, null);
-      contestsRef.current = [];
-      setContests([]);
-      setWarning(null);
-      fetchData(handle, true);
-    } catch (e) {
-      setError('Failed to force refresh data: ' + (e.message || e));
-    }
+  const handleForceRefresh = () => {
+    contestStore.forceRefresh();
   };
 
   const handleClearData = async () => {
@@ -159,19 +56,17 @@ function VirtualContests({ cacheOnly = false }) {
       'Are you sure you want to delete all cached data?\n\nThis will clear all stored contests, ratings, and handle history from the extension.'
     );
     if (!confirmed) return;
-
-    try {
-      await clearCache();
-      setContests([]);
-      setHandleState('');
-      setLastSync(null);
-      setError(null);
-      setWarning(null);
-      contestMapRef.current = new Map();
-    } catch (e) {
-      setError('Failed to clear data: ' + (e.message || e));
-    }
+    await contestStore.clearAllData();
   };
+
+  const enrichmentProgress = useMemo(() => {
+    const total = contests.length;
+    let pending = 0;
+    for (const c of contests) if (isPendingEnrichment(c)) pending++;
+    return { total, done: total - pending, pending };
+  }, [contests]);
+
+  const visibleWarning = warning && warning !== dismissedWarning ? warning : null;
 
   const allFilteredContests = useMemo(() => {
     return contests.filter(c => {
@@ -189,7 +84,7 @@ function VirtualContests({ cacheOnly = false }) {
 
       // Division filter
       if (filter !== 'all') {
-        const div = c.contestType || getContestType(c.contestName, c.contestId);
+        const div = getContestType(c.contestName, c.contestId);
         if (filter === 'div1' || filter === 'div2') {
           const isCombined = isCombinedDiv1Div2Contest(c.contestName);
           if (!isCombined && div !== filter) return false;
@@ -279,101 +174,10 @@ function VirtualContests({ cacheOnly = false }) {
 
   const totalPages = Math.ceil(sortedContests.length / ITEMS_PER_PAGE);
 
-  const enrichingRef = useRef(new Set());
-  const paginatedContestsRef = useRef(paginatedContests);
-  const batchedUpdatesRef = useRef([]);
-  const batchTimeoutRef = useRef(null);
-
+  // Enrich what's on screen first.
   useEffect(() => {
-    paginatedContestsRef.current = paginatedContests;
+    contestStore.setPriorityKeys(paginatedContests.map(c => c.key));
   }, [paginatedContests]);
-
-  useEffect(() => {
-    contestsRef.current = contests;
-  }, [contests]);
-
-  const applyBatchedUpdates = useCallback(() => {
-    if (batchedUpdatesRef.current.length === 0) return;
-    const currentBatch = [...batchedUpdatesRef.current];
-    batchedUpdatesRef.current = [];
-    setContests(prev => {
-      const map = new Map(prev.map(c => [c.key, c]));
-      currentBatch.forEach(c => map.set(c.key, c));
-      return Array.from(map.values());
-    });
-  }, []);
-
-  useEffect(() => {
-    if (!handle) return;
-    let isMounted = true;
-
-    const runProgressiveEnrichment = async () => {
-      let activePromises = [];
-      const CONCURRENCY_LIMIT = 4;
-
-      while (isMounted) {
-        let visibleUnenriched = (paginatedContestsRef.current || []).filter(c => c.isEnriched === false || c.rank == null);
-        let toProcess = visibleUnenriched.find(c => !enrichingRef.current.has(c.key));
-
-        if (!toProcess) {
-          let allUnenriched = (contestsRef.current || []).filter(c => c.isEnriched === false || c.rank == null);
-          toProcess = allUnenriched.find(c => !enrichingRef.current.has(c.key));
-        }
-
-        if (!toProcess) {
-          if (activePromises.length > 0) {
-            await Promise.race(activePromises);
-            continue;
-          }
-          await new Promise(r => setTimeout(r, 500));
-          continue;
-        }
-
-        enrichingRef.current.add(toProcess.key);
-        
-        const enrichPromise = (async () => {
-          try {
-            const enriched = await enrichSingleContest(handle, toProcess, contestMapRef.current);
-            if (isMounted && enriched) {
-              batchedUpdatesRef.current.push(enriched);
-              if (!batchTimeoutRef.current) {
-                batchTimeoutRef.current = setTimeout(() => {
-                  applyBatchedUpdates();
-                  batchTimeoutRef.current = null;
-                }, 500);
-              }
-            }
-          } catch (e) {
-            console.warn(`Failed to enrich contest ${toProcess.contestId}:`, e);
-          }
-        })();
-
-        activePromises.push(enrichPromise);
-        
-        // Clean up finished promises
-        enrichPromise.finally(() => {
-          activePromises = activePromises.filter(p => p !== enrichPromise);
-        });
-
-        if (activePromises.length >= CONCURRENCY_LIMIT) {
-          await Promise.race(activePromises);
-        }
-
-        await new Promise(r => setTimeout(r, 20)); // tiny yield
-      }
-    };
-
-    runProgressiveEnrichment();
-
-    return () => {
-      isMounted = false;
-      if (batchTimeoutRef.current) {
-        clearTimeout(batchTimeoutRef.current);
-        batchTimeoutRef.current = null;
-      }
-      applyBatchedUpdates();
-    };
-  }, [handle, applyBatchedUpdates]);
 
   useEffect(() => {
     setCurrentPage(1);
@@ -426,22 +230,18 @@ function VirtualContests({ cacheOnly = false }) {
         <div className="section-title">{getPageTitle()}{handle ? ` \u2014 ${handle}` : ''}</div>
 
         {loading && (
-          <LoadingState 
-            message={loadingMessage} 
-            current={loadingProgress.current} 
-            total={loadingProgress.total} 
-          />
+          <LoadingState message="Discovering virtual contests..." />
         )}
         
-        {error && <ErrorState error={error} onRetry={handleForceRefresh} />}
+        {error && <ErrorState error={error} onRetry={() => contestStore.retry()} />}
 
-        {warning && (
+        {visibleWarning && (
           <div className="warning-notice">
-            <span>&#9888; {warning}</span>
-            <button className="cf-btn" onClick={() => fetchData(handle, true)} style={{ marginLeft: '10px' }}>
+            <span>&#9888; {visibleWarning}</span>
+            <button className="cf-btn" onClick={() => contestStore.retry()} style={{ marginLeft: '10px' }}>
               Retry
             </button>
-            <button className="cf-btn" onClick={() => setWarning(null)} style={{ marginLeft: '6px' }}>
+            <button className="cf-btn" onClick={() => setDismissedWarning(warning)} style={{ marginLeft: '6px' }}>
               Dismiss
             </button>
           </div>
@@ -449,6 +249,11 @@ function VirtualContests({ cacheOnly = false }) {
         
         {!loading && !error && contests.length > 0 && (
           <>
+            <SyncStatus
+              syncing={syncing}
+              done={enrichmentProgress.done}
+              total={enrichmentProgress.total}
+            />
             <PerformanceGraph contests={sortedContests} sort={sort} />
             
              <VirtualContestTable 

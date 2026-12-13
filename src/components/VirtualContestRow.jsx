@@ -17,8 +17,16 @@ function VirtualContestRow({ contest, index, handle, onClick }) {
   } = contest;
 
   const handleRowClick = (e) => {
-    if (e.target.tagName.toLowerCase() === 'a') return;
+    if (e.target.closest && e.target.closest('a')) return;
     onClick();
+  };
+
+  const handleKeyDown = (e) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      onClick();
+    }
   };
 
   const renderBadge = () => {
@@ -40,7 +48,14 @@ function VirtualContestRow({ contest, index, handle, onClick }) {
   };
 
   return (
-    <tr onClick={handleRowClick} className={index % 2 === 1 ? 'dark' : ''} style={{ cursor: 'pointer' }}>
+    <tr
+      onClick={handleRowClick}
+      onKeyDown={handleKeyDown}
+      tabIndex={0}
+      aria-label={`Open details for ${contestName}`}
+      className={`clickable-row${index % 2 === 1 ? ' dark' : ''}`}
+      style={{ cursor: 'pointer' }}
+    >
       <td className="bottom">{index + 1}</td>
       <td className="left bottom">
         <a
@@ -64,6 +79,9 @@ function VirtualContestRow({ contest, index, handle, onClick }) {
         >
           {rank ?? '-'}
         </a>
+        {rank == null && contest.enrichError && (
+          <span className="row-retry-hint" title="Couldn't load standings from Codeforces. It will be retried on the next sync."> ?</span>
+        )}
       </td>
       <td className="bottom">
         <a

@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useSyncExternalStore } from 'react';
 import CodeforcesHeader from '../components/CodeforcesHeader.jsx';
-import { getHandle } from '../services/storageService.js';
-import { getCachedVirtualContests } from '../services/storageService.js';
+import * as contestStore from '../services/contestStore.js';
+import { isPendingEnrichment } from '../services/virtualContestService.js';
 import { formatDateTime, formatDuration } from '../utils/dates.js';
 import { getRatingColorClass, formatDelta, getDeltaClass } from '../utils/rating.js';
 import { getContestUrl, getProblemUrl, getVirtualStandingsUrl } from '../utils/contest.js';
@@ -9,39 +9,50 @@ import { getContestUrl, getProblemUrl, getVirtualStandingsUrl } from '../utils/c
 import { getPerformanceRating } from '../services/ratingService.js';
 
 function ContestDetailsPage({ contestId, virtualStartTime }) {
+  const storeState = useSyncExternalStore(contestStore.subscribe, contestStore.getSnapshot, contestStore.getSnapshot);
   const [handle, setHandle] = useState('');
   const [contest, setContest] = useState(null);
   const [loading, setLoading] = useState(true);
 
+  // Live row from the in-memory store (updates while it is being enriched).
+  const liveContest = useMemo(() => storeState.contests.find(c =>
+    String(c.contestId) === String(contestId) && c.virtualStartTime === virtualStartTime
+  ) || null, [storeState.contests, contestId, virtualStartTime]);
+
   useEffect(() => {
+    let cancelled = false;
     const init = async () => {
       setLoading(true);
-      const storedHandle = await getHandle();
-      if (storedHandle) {
-        setHandle(storedHandle);
-        const cachedContests = await getCachedVirtualContests(storedHandle);
-        if (cachedContests && Array.isArray(cachedContests)) {
-          const found = cachedContests.find(c =>
-            c.contestId.toString() === contestId.toString() &&
-            c.virtualStartTime === virtualStartTime
-          );
-          if (found) {
-            let perf = found.performanceRating;
-            if (perf == null) {
-              try {
-                perf = await getPerformanceRating(found.contestId, found.rank, found.virtualStartTime);
-              } catch (e) {}
-            }
-            setContest({ ...found, performanceRating: perf });
-          } else {
-            setContest(null);
-          }
+      const { contest: found, handle: foundHandle } = await contestStore.findContest(contestId, virtualStartTime);
+      if (cancelled) return;
+      setHandle(foundHandle || '');
+      if (found) {
+        if (isPendingEnrichment(found)) contestStore.prioritize(found.key);
+        let perf = found.performanceRating;
+        if (perf == null && found.rank > 0 && !found.isTeam && !isPendingEnrichment(found)) {
+          try {
+            const end = found.contestStartTime && found.contestDurationSeconds
+              ? found.contestStartTime + found.contestDurationSeconds : null;
+            perf = await getPerformanceRating(found.contestId, found.rank, found.virtualStartTime, { contestEndTime: end });
+          } catch (e) { /* show without performance */ }
         }
+        if (cancelled) return;
+        setContest({ ...found, performanceRating: perf });
+      } else {
+        setContest(null);
       }
       setLoading(false);
     };
     init();
+    return () => { cancelled = true; };
   }, [contestId, virtualStartTime]);
+
+  // Pick up enrichment results that arrive while this page is open.
+  useEffect(() => {
+    if (liveContest && contest && liveContest.fetchedAt && liveContest.fetchedAt !== contest.fetchedAt) {
+      setContest(liveContest);
+    }
+  }, [liveContest, contest]);
 
   const problems = useMemo(() => {
     if (!contest) return [];
@@ -69,7 +80,9 @@ function ContestDetailsPage({ contestId, virtualStartTime }) {
       <>
         <CodeforcesHeader handle={handle} />
         <div id="content">
-          <div className="notice" style={{ color: 'red' }}>Contest not found in cache.</div>
+          <div className="notice" style={{ color: 'red' }}>
+            This contest isn&apos;t loaded. Open the contests list to sync your history first.
+          </div>
           <div style={{ marginTop: '1em' }}>
             <a href="#/" className="back-link">&#8592; Back to Contests History</a>
           </div>
@@ -241,6 +254,9 @@ function ContestDetailsPage({ contestId, virtualStartTime }) {
 
           <div className="datatable-caption">
             <span className="title">&rarr; Problems</span>
+            {isPendingEnrichment(contest) && (
+              <span style={{ marginLeft: '1em', fontSize: '1.1rem', color: '#888' }}>(calculating rank &amp; rating&hellip;)</span>
+            )}
           </div>
 
           <div className="datatable-inner">

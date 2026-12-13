@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  getAuthHandle, 
-  setAuthHandle as saveAuthHandle, 
-  syncAuthFromCodeforces 
+import {
+  getAuthHandle,
+  setAuthHandle as saveAuthHandle,
+  setAuthClass as saveAuthClass,
+  syncAuthFromCodeforces
 } from '../services/storageService.js';
 
 function CodeforcesHeader({ handle }) {
@@ -19,6 +20,7 @@ function CodeforcesHeader({ handle }) {
     });
 
     // Check directly with Codeforces in case cookies/session changed
+    // (throttled inside storageService to at most once every few minutes).
     syncAuthFromCodeforces().then(auth => {
       if (isMounted && auth) {
         if (auth.handle) {
@@ -59,11 +61,9 @@ function CodeforcesHeader({ handle }) {
   }, []);
 
   const handleLogoutClick = async () => {
-    await saveAuthHandle(null);
     setAuthHandle(null);
-    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-      chrome.storage.local.set({ cf_auth_handle: null, cf_auth_class: null });
-    }
+    await saveAuthHandle(null);
+    await saveAuthClass(null);
   };
 
   return (
