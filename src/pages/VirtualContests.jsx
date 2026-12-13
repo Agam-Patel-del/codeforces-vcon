@@ -8,9 +8,7 @@ import VirtualContestTable from '../components/VirtualContestTable.jsx';
 import Pagination from '../components/Pagination.jsx';
 import LoadingState from '../components/LoadingState.jsx';
 import ErrorState from '../components/ErrorState.jsx';
-import SyncStatus from '../components/SyncStatus.jsx';
 import * as contestStore from '../services/contestStore.js';
-import { isPendingEnrichment } from '../services/virtualContestService.js';
 import { getContestType, isCombinedDiv1Div2Contest } from '../utils/contest.js';
 import { formatDateTime } from '../utils/dates.js';
 
@@ -23,8 +21,7 @@ function VirtualContests() {
     loading,
     error,
     warning,
-    lastSync,
-    syncing
+    lastSync
   } = useSyncExternalStore(contestStore.subscribe, contestStore.getSnapshot, contestStore.getSnapshot);
   const [dismissedWarning, setDismissedWarning] = useState(null);
 
@@ -58,13 +55,6 @@ function VirtualContests() {
     if (!confirmed) return;
     await contestStore.clearAllData();
   };
-
-  const enrichmentProgress = useMemo(() => {
-    const total = contests.length;
-    let pending = 0;
-    for (const c of contests) if (isPendingEnrichment(c)) pending++;
-    return { total, done: total - pending, pending };
-  }, [contests]);
 
   const visibleWarning = warning && warning !== dismissedWarning ? warning : null;
 
@@ -249,11 +239,6 @@ function VirtualContests() {
         
         {!loading && !error && contests.length > 0 && (
           <>
-            <SyncStatus
-              syncing={syncing}
-              done={enrichmentProgress.done}
-              total={enrichmentProgress.total}
-            />
             <PerformanceGraph contests={sortedContests} sort={sort} />
             
              <VirtualContestTable 

@@ -928,35 +928,6 @@ select.cf-input {
 }
 
 
-/* Enrichment progress */
-.sync-status {
-    padding: 6px 12px;
-    border: 1px solid #b9b9b9;
-    background: #f8f8f8;
-    margin-bottom: 10px;
-    font-size: 12px;
-    color: #444;
-    border-radius: 4px;
-}
-
-.sync-status__hint {
-    color: #888;
-}
-
-.sync-status__bar {
-    margin-top: 5px;
-    height: 4px;
-    background: #e1e1e1;
-    border-radius: 2px;
-    overflow: hidden;
-}
-
-.sync-status__fill {
-    height: 100%;
-    background: #3b5998;
-    transition: width 0.4s ease;
-}
-
 .row-retry-hint {
     color: #b8860b;
     cursor: help;
