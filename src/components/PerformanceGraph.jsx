@@ -16,7 +16,7 @@ const getRatingColor = (rating) => {
 
 const HIDE_DELAY_MS = 1000;
 
-function PerformanceGraph({ contests, sort }) {
+function PerformanceGraph({ contests }) {
   const containerRef = useRef(null);
   const canvasRef = useRef(null);
   const [includeUnrated, setIncludeUnrated] = useState(true);
@@ -26,12 +26,12 @@ function PerformanceGraph({ contests, sort }) {
   const pointsRef = useRef([]);
 
   const dataPoints = useMemo(() => {
-    let pts = (contests || [])
+    // Always plotted oldest -> newest, whatever order the table is sorted in.
+    return (contests || [])
       .filter(c => c.performanceRating != null && typeof c.performanceRating === 'number')
       .filter(c => !c.isTeam)
-      .filter(c => includeUnrated || !c.isUnrated);
-
-    return pts;
+      .filter(c => includeUnrated || !c.isUnrated)
+      .sort((a, b) => (a.virtualStartTime || 0) - (b.virtualStartTime || 0));
   }, [contests, includeUnrated]);
 
   const activePoint = hoveredPoint || pinnedPoint;
@@ -126,7 +126,7 @@ function PerformanceGraph({ contests, sort }) {
       ctx.setLineDash([]);
 
       const points = dataPoints.map((d, i) => {
-        const x = padding.left + ((dataPoints.length - 1 - i) / (dataPoints.length - 1)) * plotWidth;
+        const x = padding.left + (i / (dataPoints.length - 1)) * plotWidth;
         const y = padding.top + (1 - (d.performanceRating - minRating) / ratingRange) * plotHeight;
         return { x, y, rating: d.performanceRating, contest: d };
       });
