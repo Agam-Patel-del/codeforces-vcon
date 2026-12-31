@@ -4,7 +4,7 @@ import * as contestStore from '../services/contestStore.js';
 import { isPendingEnrichment } from '../services/virtualContestService.js';
 import { formatDateTime, formatDuration } from '../utils/dates.js';
 import { getRatingColorClass, formatDelta, getDeltaClass } from '../utils/rating.js';
-import { getContestUrl, getProblemUrl, getVirtualStandingsUrl } from '../utils/contest.js';
+import { getContestUrl, getContestPageUrl, getProblemUrl, getVirtualStandingsUrl } from '../utils/contest.js';
 
 import { getPerformanceRating } from '../services/ratingService.js';
 
@@ -217,14 +217,14 @@ function ContestDetailsPage({ contestId, virtualStartTime }) {
                 </tr>
                 <tr>
                   <td className="label-col">
-                    <a href={`https://codeforces.com/contest/${contest.contestId}/standings/friends/true`} target="_blank" rel="noopener noreferrer">
+                    <a href={getContestPageUrl(contest.contestId, 'standings/friends/true')} target="_blank" rel="noopener noreferrer">
                       Friends Standings &raquo;
                     </a>
                   </td>
                 </tr>
                 <tr>
                   <td className="label-col">
-                    <a href={`https://codeforces.com/contest/${contest.contestId}/my`} target="_blank" rel="noopener noreferrer">
+                    <a href={getContestPageUrl(contest.contestId, 'my')} target="_blank" rel="noopener noreferrer">
                       My Submissions &raquo;
                     </a>
                   </td>
