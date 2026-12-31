@@ -153,10 +153,6 @@ function VirtualContests() {
     return list;
   }, [allFilteredContests, sort]);
 
-  const sortedByDate = useMemo(() => {
-    return [...allFilteredContests].sort((a, b) => (a.virtualStartTime || 0) - (b.virtualStartTime || 0));
-  }, [allFilteredContests]);
-
   const paginatedContests = useMemo(() => {
     const start = (currentPage - 1) * ITEMS_PER_PAGE;
     return sortedContests.slice(start, start + ITEMS_PER_PAGE);
@@ -182,7 +178,6 @@ function VirtualContests() {
       case 'virtual': return 'Virtual Contests History';
       case 'virtual-no-gym': return 'Virtual Contests (without Gym)';
       case 'all-no-gym': return 'Contests History (without Gym)';
-      case 'solo': return 'Solo Contests History';
       case 'unrated': return 'Unrated Contests History';
       case 'team': return 'Team Contests History';
       case 'gym': return 'Gym Contests History';
@@ -239,7 +234,7 @@ function VirtualContests() {
         
         {!loading && !error && contests.length > 0 && (
           <>
-            <PerformanceGraph contests={sortedContests} sort={sort} />
+            <PerformanceGraph contests={allFilteredContests} />
             
              <VirtualContestTable 
                contests={paginatedContests} 

@@ -404,3 +404,34 @@ test('cached rows without an eligibility source are refreshed once', async () =>
   assert.equal(service.cachedRowNeedsRefresh({ ...row, eligibilitySource: 'name' }, null), false);
   assert.equal(service.cachedRowNeedsRefresh({ ...row, contestId: 100500 }, null), false); // gym
 });
+
+test('contests unrated for everyone are not tagged ineligible', async () => {
+  const { service, storage } = await loadService();
+  await storage.setCachedRatingHistory('tester', [
+    { contestId: 1, ratingUpdateTimeSeconds: 1600000000, oldRating: 0, newRating: 1500 }
+  ]);
+  await storage.setCachedAllSolved('tester', []);
+  const name = 'Codeforces Round 1092 (Unrated, Div. 1, Based on THUPC 2026 — Finals)';
+  const contestMap = new Map([[2215, { id: 2215, name, startTimeSeconds: 1700000000, durationSeconds: 7200 }]]);
+  const standings = {
+    contest: { type: 'CF', name, durationSeconds: 7200, phase: 'FINISHED' },
+    problems: [{ index: 'A', points: 500 }],
+    rows: [500, 300].map((points) => ({ points, penalty: 0, party: { participantType: 'CONTESTANT' } }))
+  };
+  globalThis.fetch = createApiFetch([
+    { endpoint: 'contest.standings', result: standings },
+    { endpoint: 'contest.ratingChanges', result: [{ oldRating: 2000, newRating: 2000, rank: 1 }] }
+  ]);
+
+  const result = await service.enrichVirtualContest(
+    2215, 1700100000, [statusSubmission('VIRTUAL', 2215, 'A', 'OK', 1700100600, 1700100000)],
+    'tester', contestMap, 'virtual'
+  );
+  assert.equal(result.isContestUnrated, true);
+  assert.equal(result.isIneligible, false);
+  assert.equal(result.isUnrated, true);
+  assert.equal(result.predictedRatingDelta, null);
+
+  const base = { contestMap: new Map(), contestId: 2215, contestStartTime: 1, contestTime: 1 };
+  assert.equal(service.isIneligibleByName({ ...base, contestType: 'div1', contestName: name, rating: 1500 }), false);
+});

@@ -1,7 +1,7 @@
 import React from 'react';
 import { formatDate } from '../utils/dates.js';
 import { getRatingColorClass, formatDelta, getDeltaClass } from '../utils/rating.js';
-import { getContestUrl } from '../utils/contest.js';
+import { getContestUrl, getContestPageUrl } from '../utils/contest.js';
 import { formatRatedRange } from '../utils/eligibility.js';
 
 function VirtualContestRow({ contest, index, handle, onClick }) {
@@ -34,6 +34,13 @@ function VirtualContestRow({ contest, index, handle, onClick }) {
     if (contest.participationType === 'unrated') {
       return (
         <span className="unrated-subtext" title="Out of Competition / Unrated Live">
+          (unrated)
+        </span>
+      );
+    }
+    if (contest.isContestUnrated) {
+      return (
+        <span className="unrated-subtext" title="This contest was unrated for everyone">
           (unrated)
         </span>
       );
@@ -77,7 +84,7 @@ function VirtualContestRow({ contest, index, handle, onClick }) {
       <td className="bottom">{formatDate(virtualStartTime)}</td>
       <td className="bottom">
         <a
-          href={`https://codeforces.com/contest/${contestId}/standings`}
+          href={getContestPageUrl(contestId, 'standings')}
           target="_blank"
           rel="noopener noreferrer"
         >
@@ -89,7 +96,7 @@ function VirtualContestRow({ contest, index, handle, onClick }) {
       </td>
       <td className="bottom">
         <a
-          href={`https://codeforces.com/contest/${contestId}/my`}
+          href={getContestPageUrl(contestId, 'my')}
           target="_blank"
           rel="noopener noreferrer"
         >

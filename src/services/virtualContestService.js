@@ -51,6 +51,8 @@ function hasParallelDivContest(contestMap, contestId, contestStartTime, targetDi
  */
 function isIneligibleByName({ contestType, contestName, rating, contestMap, contestId, contestStartTime, contestTime }) {
   if (isCombinedDiv1Div2Contest(contestName)) return false;
+  // "(Unrated, Div. 1, ...)": nobody is rated, so nobody is ineligible.
+  if (/\bunrated\b/i.test(contestName || '')) return false;
   if (contestType === 'div4') return rating >= 1400;
   if (contestType === 'div3') return rating >= 1600;
   if (contestType === 'educational') return rating >= 2100;
@@ -524,6 +526,7 @@ async function enrichVirtualContest(contestId, virtualStartTime, submissions, ha
   let ratingPending = false;
   let ratedRange = null;
   let eligibilitySource = null;
+  let isContestUnrated = false;
 
   if (!isGym && !isTeam) {
     ratingBefore = await ratingService.getRatingAtTime(handle, virtualStartTime);
@@ -532,11 +535,15 @@ async function enrichVirtualContest(contestId, virtualStartTime, submissions, ha
     // Prefer the range the contest was actually rated for, read from its
     // rating changes (memoized/cached, so prediction below reuses it).
     if (virtualRank > 0) {
-      const { summary } = await ratingService.fetchRatingSummary(contestId, { contestEndTime });
+      const { summary, pending } = await ratingService.fetchRatingSummary(contestId, { contestEndTime });
       if (summary && summary.hasRealChanges) ratedRange = deriveRatedRange(summary);
+      // Final results where nobody's rating changed: unrated for everyone.
+      else if (summary && !pending) isContestUnrated = true;
     }
 
-    if (ratedRange) {
+    if (isContestUnrated) {
+      eligibilitySource = 'results';
+    } else if (ratedRange) {
       eligibilitySource = 'results';
       isUnratedByDivision = !isRatingInRange(ratingBefore, ratedRange);
     } else {
@@ -602,7 +609,8 @@ async function enrichVirtualContest(contestId, virtualStartTime, submissions, ha
     contestType: resolvedContestType,
     participationType,
     isOfficial: false,
-    isUnrated: isGym || isUnratedByDivision || isTeam,
+    isUnrated: isGym || isUnratedByDivision || isTeam || isContestUnrated,
+    isContestUnrated,
     isIneligible: isUnratedByDivision,
     ratedRange,
     eligibilitySource,

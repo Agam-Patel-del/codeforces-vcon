@@ -5,6 +5,7 @@ import {
   getContestType,
   getContestTypeLabel,
   getContestUrl,
+  getContestPageUrl,
   getProblemUrl,
   getVirtualContestKey,
   getVirtualStandingsUrl
@@ -38,6 +39,9 @@ test('contest utils classify contest types and URLs', () => {
   assert.equal(getContestTypeLabel('unknown'), 'Other');
 
   assert.equal(getContestUrl(123), 'https://codeforces.com/contest/123');
+  assert.equal(getContestPageUrl(123, 'my'), 'https://codeforces.com/contest/123/my');
+  assert.equal(getContestPageUrl(100001, 'standings/friends/true'), 'https://codeforces.com/gym/100001/standings/friends/true');
+  assert.equal(getContestPageUrl(100001), 'https://codeforces.com/gym/100001');
   assert.equal(getContestUrl(100001), 'https://codeforces.com/gym/100001');
   assert.equal(getProblemUrl(123, 'A'), 'https://codeforces.com/contest/123/problem/A');
   assert.equal(getProblemUrl(100001, 'B'), 'https://codeforces.com/gym/100001/problem/B');

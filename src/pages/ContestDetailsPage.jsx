@@ -4,9 +4,20 @@ import * as contestStore from '../services/contestStore.js';
 import { isPendingEnrichment } from '../services/virtualContestService.js';
 import { formatDateTime, formatDuration } from '../utils/dates.js';
 import { getRatingColorClass, formatDelta, getDeltaClass } from '../utils/rating.js';
-import { getContestUrl, getProblemUrl, getVirtualStandingsUrl } from '../utils/contest.js';
+import { getContestUrl, getContestPageUrl, getProblemUrl, getVirtualStandingsUrl } from '../utils/contest.js';
+import { formatRatedRange } from '../utils/eligibility.js';
 
 import { getPerformanceRating } from '../services/ratingService.js';
+
+/** "Yes (1600–2099)", "No (unrated contest)", ... or null when not applicable. */
+function describeRatedStatus(contest) {
+  if (contest.isTeam || contest.contestType === 'gym' || contest.contestId >= 100000) return null;
+  const range = contest.eligibilitySource === 'results' && contest.ratedRange ? formatRatedRange(contest.ratedRange) : null;
+  if (contest.isContestUnrated) return 'No (unrated contest)';
+  if (contest.isIneligible) return range ? `No (rated only for ${range})` : 'No (division limit)';
+  if (range) return `Yes (${range})`;
+  return null;
+}
 
 function ContestDetailsPage({ contestId, virtualStartTime }) {
   const storeState = useSyncExternalStore(contestStore.subscribe, contestStore.getSnapshot, contestStore.getSnapshot);
@@ -121,13 +132,23 @@ function ContestDetailsPage({ contestId, virtualStartTime }) {
                       <span style={{ color: '#888' }}>-</span>
                     ) : (
                       <>
-                        <span className={getRatingColorClass(contest.ratingBefore)}>{contest.ratingBefore || '-'}</span>
-                        {' \u2192 '}
-                        <span className={getRatingColorClass(contest.predictedRatingAfter)}>{contest.predictedRatingAfter || '-'}</span>
+                        <span className={getRatingColorClass(contest.ratingBefore)}>{contest.ratingBefore ?? '-'}</span>
+                        {contest.predictedRatingDelta != null && (
+                          <>
+                            {' \u2192 '}
+                            <span className={getRatingColorClass(contest.predictedRatingAfter)}>{contest.predictedRatingAfter ?? '-'}</span>
+                          </>
+                        )}
                       </>
                     )}
                   </td>
                 </tr>
+                {describeRatedStatus(contest) && (
+                  <tr>
+                    <td className="label-col">Rated:</td>
+                    <td>{describeRatedStatus(contest)}</td>
+                  </tr>
+                )}
                 <tr>
                   <td className="label-col">Performance:</td>
                   <td>
@@ -217,14 +238,14 @@ function ContestDetailsPage({ contestId, virtualStartTime }) {
                 </tr>
                 <tr>
                   <td className="label-col">
-                    <a href={`https://codeforces.com/contest/${contest.contestId}/standings/friends/true`} target="_blank" rel="noopener noreferrer">
+                    <a href={getContestPageUrl(contest.contestId, 'standings/friends/true')} target="_blank" rel="noopener noreferrer">
                       Friends Standings &raquo;
                     </a>
                   </td>
                 </tr>
                 <tr>
                   <td className="label-col">
-                    <a href={`https://codeforces.com/contest/${contest.contestId}/my`} target="_blank" rel="noopener noreferrer">
+                    <a href={getContestPageUrl(contest.contestId, 'my')} target="_blank" rel="noopener noreferrer">
                       My Submissions &raquo;
                     </a>
                   </td>

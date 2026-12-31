@@ -43,6 +43,12 @@ function getContestUrl(contestId) {
   return `https://codeforces.com/contest/${contestId}`;
 }
 
+/** A page of a contest or gym, e.g. getContestPageUrl(1, 'my'). */
+function getContestPageUrl(contestId, path = '') {
+  const section = contestId >= 100000 ? 'gym' : 'contest';
+  return `https://codeforces.com/${section}/${contestId}${path ? `/${path}` : ''}`;
+}
+
 function getProblemUrl(contestId, problemIndex) {
   if (contestId >= 100000) {
     return `https://codeforces.com/gym/${contestId}/problem/${problemIndex}`;
@@ -71,6 +77,7 @@ export {
   getContestType,
   getContestTypeLabel,
   getContestUrl,
+  getContestPageUrl,
   getProblemUrl,
   getVirtualContestKey,
   getVirtualStandingsUrl,
