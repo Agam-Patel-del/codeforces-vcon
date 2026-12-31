@@ -10,6 +10,7 @@ import {
   isCombinedDiv1Div2Contest,
   isPlaceholderContestName
 } from '../utils/contest.js';
+import { deriveRatedRange, isRatingInRange } from '../utils/eligibility.js';
 
 // Codeforces Round #480 timestamp (May 8, 2018): Blog 59228 rating thresholds update
 const CF_ROUND_480_TIMESTAMP = 1525791900;
@@ -40,6 +41,29 @@ function hasParallelDivContest(contestMap, contestId, contestStartTime, targetDi
       if (targetDiv === 'div2' && hasDiv2 && !hasDiv1) return true;
     }
   }
+  return false;
+}
+
+/**
+ * Fallback eligibility from the contest name and historical Codeforces
+ * division rules. Used only when the contest's own rating results are not
+ * available or too small to tell the rated range (see utils/eligibility.js).
+ */
+function isIneligibleByName({ contestType, contestName, rating, contestMap, contestId, contestStartTime, contestTime }) {
+  if (isCombinedDiv1Div2Contest(contestName)) return false;
+  if (contestType === 'div4') return rating >= 1400;
+  if (contestType === 'div3') return rating >= 1600;
+  if (contestType === 'educational') return rating >= 2100;
+  if (contestType === 'div2') {
+    const isParallelDiv1 = hasParallelDivContest(contestMap, contestId, contestStartTime, 'div1');
+    // Under Blog 59228 rules (since Round 480, May 2018):
+    // - Standalone Div. 2: rated for Candidate Masters (< 2100)
+    // - Parallel Div. 2: Candidate Masters must register for Div. 1; Div. 2 is rated only for < 1900
+    const div2Threshold = !isParallelDiv1 && contestTime >= CF_ROUND_480_TIMESTAMP ? 2100 : 1900;
+    return rating >= div2Threshold;
+  }
+  // Div. 1 contests (standalone or parallel) are rated strictly for rating >= 1900
+  if (contestType === 'div1') return rating < 1900;
   return false;
 }
 
@@ -329,6 +353,8 @@ function cachedRowNeedsRefresh(row, contestInfo) {
   if (row.enrichError || row.ratingPending) return true;
   if (!isGymId(row.contestId) && row.rank == null && !row.rankUnavailable) return true;
   if (isPlaceholderContestName(row.contestName) && contestInfo && contestInfo.name) return true;
+  // Rows cached before eligibility was derived from contest results.
+  if (!isGymId(row.contestId) && !row.isTeam && row.rank > 0 && row.eligibilitySource === undefined) return true;
   return false;
 }
 
@@ -496,35 +522,34 @@ async function enrichVirtualContest(contestId, virtualStartTime, submissions, ha
   let ratingConfidence = (isGym || isTeam) ? 'unrated' : 'estimated';
   let isUnratedByDivision = false;
   let ratingPending = false;
+  let ratedRange = null;
+  let eligibilitySource = null;
 
   if (!isGym && !isTeam) {
     ratingBefore = await ratingService.getRatingAtTime(handle, virtualStartTime);
     const contestTime = contestStartTime || virtualStartTime;
-    const isCombined = isCombinedDiv1Div2Contest(contestName);
 
-    if (resolvedContestType === 'div4' && ratingBefore >= 1400) {
-      isUnratedByDivision = true;
-    } else if (resolvedContestType === 'div3' && ratingBefore >= 1600) {
-      isUnratedByDivision = true;
-    } else if (resolvedContestType === 'educational' && ratingBefore >= 2100) {
-      isUnratedByDivision = true;
-    } else if (resolvedContestType === 'div2' && !isCombined) {
-      const isParallelDiv1 = hasParallelDivContest(contestMap, contestId, contestStartTime, 'div1');
-      // Under Blog 59228 rules (since Round 480, May 2018):
-      // - Standalone Div. 2: rated for Candidate Masters (< 2100)
-      // - Parallel Div. 2: Candidate Masters must register for Div. 1; Div. 2 is rated only for < 1900
-      let div2Threshold = 1900;
-      if (!isParallelDiv1 && contestTime >= CF_ROUND_480_TIMESTAMP) {
-        div2Threshold = 2100;
-      }
-      if (ratingBefore >= div2Threshold) {
-        isUnratedByDivision = true;
-      }
-    } else if (resolvedContestType === 'div1' && !isCombined) {
-      // Div. 1 contests (standalone or parallel) are rated strictly for rating >= 1900
-      if (ratingBefore < 1900) {
-        isUnratedByDivision = true;
-      }
+    // Prefer the range the contest was actually rated for, read from its
+    // rating changes (memoized/cached, so prediction below reuses it).
+    if (virtualRank > 0) {
+      const { summary } = await ratingService.fetchRatingSummary(contestId, { contestEndTime });
+      if (summary && summary.hasRealChanges) ratedRange = deriveRatedRange(summary);
+    }
+
+    if (ratedRange) {
+      eligibilitySource = 'results';
+      isUnratedByDivision = !isRatingInRange(ratingBefore, ratedRange);
+    } else {
+      eligibilitySource = 'name';
+      isUnratedByDivision = isIneligibleByName({
+        contestType: resolvedContestType,
+        contestName,
+        rating: ratingBefore,
+        contestMap,
+        contestId,
+        contestStartTime,
+        contestTime
+      });
     }
 
     predictedRatingAfter = ratingBefore;
@@ -579,6 +604,8 @@ async function enrichVirtualContest(contestId, virtualStartTime, submissions, ha
     isOfficial: false,
     isUnrated: isGym || isUnratedByDivision || isTeam,
     isIneligible: isUnratedByDivision,
+    ratedRange,
+    eligibilitySource,
     isTeam,
     teamName,
     teamMembers,
@@ -756,6 +783,7 @@ export {
   simulateVirtualRank,
   enrichVirtualContest,
   enrichSingleContest,
+  isIneligibleByName,
   isPendingEnrichment,
   cachedRowNeedsRefresh,
   loadFromCache,

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'fs';
 import {
   installLocalStorage,
   freshImport,
@@ -98,7 +99,7 @@ test('loadOrDiscoverContests creates quick contests, skips unfinished, and keeps
 
   const enriched = {
     key: '100_1000', contestId: 100, contestName: 'Codeforces Round #100 (Div. 2)', virtualStartTime: 1000,
-    rank: 4, isEnriched: true, contestDurationSeconds: 7200
+    rank: 4, isEnriched: true, eligibilitySource: 'results', contestDurationSeconds: 7200
   };
   await storage.setCachedVirtualContests('tester', [enriched]);
   await storage.setCachedContestList([
@@ -169,7 +170,7 @@ test('cached rows computed with missing data are flagged for refresh but keep th
   assert.equal(service.cachedRowNeedsRefresh({ contestId: 5, isEnriched: true, rank: null, contestName: 'X' }, info), true);
   assert.equal(service.cachedRowNeedsRefresh({ contestId: 5, isEnriched: true, rank: 3, contestName: 'X', ratingPending: true }, info), true);
   assert.equal(service.cachedRowNeedsRefresh({ contestId: 5, isEnriched: true, rank: 3, contestName: 'X', enrichError: true }, info), true);
-  assert.equal(service.cachedRowNeedsRefresh({ contestId: 5, isEnriched: true, rank: 3, contestName: 'X' }, info), false);
+  assert.equal(service.cachedRowNeedsRefresh({ contestId: 5, isEnriched: true, rank: 3, contestName: 'X', eligibilitySource: 'results' }, info), false);
   // contests whose standings Codeforces won't serve are not retried forever
   assert.equal(service.cachedRowNeedsRefresh({ contestId: 5, isEnriched: true, rank: null, contestName: 'X', rankUnavailable: true }, info), false);
   // gym rows have no rank by design
@@ -331,4 +332,75 @@ test('gym contests are treated as unrated without standings/rating fetches', asy
   assert.equal(result.ratingConfidence, 'unrated');
   assert.equal(result.rank, null);
   assert.equal(result.contestType, 'gym');
+});
+
+const RATED_RANGE_FIXTURES = JSON.parse(readFileSync(new URL('../fixtures/ratedRanges.json', import.meta.url), 'utf8'));
+
+async function enrichThreeWayDiv2(userRating) {
+  const { service, storage } = await loadService();
+  await storage.setCachedRatingHistory('tester', [
+    { contestId: 1, ratingUpdateTimeSeconds: 1600000000, oldRating: 0, newRating: userRating }
+  ]);
+  await storage.setCachedAllSolved('tester', []);
+
+  // Round 1142: Div. 1, Div. 2 and Div. 3 at the same time; Div. 2 rated for 1600-2099.
+  const start = 1766400000;
+  const contestMap = new Map([
+    [2302, { id: 2302, name: 'Codeforces Round 1142 (Div. 1)', startTimeSeconds: start, durationSeconds: 7200 }],
+    [2303, { id: 2303, name: 'Codeforces Round 1142 (Div. 2)', startTimeSeconds: start, durationSeconds: 7200 }],
+    [2304, { id: 2304, name: 'Codeforces Round 1142 (Div. 3)', startTimeSeconds: start, durationSeconds: 7200 }]
+  ]);
+  const standings = {
+    contest: { type: 'CF', name: 'Codeforces Round 1142 (Div. 2)', durationSeconds: 7200, phase: 'FINISHED' },
+    problems: [{ index: 'A', points: 500 }],
+    rows: [500, 490, 470, 300].map((points) => ({ points, penalty: 0, party: { participantType: 'CONTESTANT' } }))
+  };
+  const ratingChanges = [];
+  for (const [rating, count] of RATED_RANGE_FIXTURES[2303].hist) {
+    for (let i = 0; i < count; i++) {
+      ratingChanges.push({ oldRating: rating, newRating: rating + (i % 2 ? 5 : -5), rank: ratingChanges.length + 1 });
+    }
+  }
+  globalThis.fetch = createApiFetch([
+    { endpoint: 'contest.standings', result: standings },
+    { endpoint: 'contest.ratingChanges', result: ratingChanges }
+  ]);
+
+  return service.enrichVirtualContest(
+    2303, start + 86400, [statusSubmission('VIRTUAL', 2303, 'A', 'OK', start + 86400 + 600, start + 86400)],
+    'tester', contestMap, 'virtual'
+  );
+}
+
+test('eligibility comes from contest results when the name rules would be wrong', async () => {
+  // Name rules: parallel Div. 2 is rated below 1900, so 1500 would look eligible.
+  const low = await enrichThreeWayDiv2(1500);
+  assert.equal(low.eligibilitySource, 'results');
+  assert.deepEqual(low.ratedRange, { min: 1600, max: 2100 });
+  assert.equal(low.isIneligible, true);
+  assert.equal(low.predictedRatingDelta, null);
+  assert.equal(typeof low.performanceRating, 'number');
+
+  // ...and 2000 would look ineligible.
+  const high = await enrichThreeWayDiv2(2000);
+  assert.equal(high.eligibilitySource, 'results');
+  assert.equal(high.isIneligible, false);
+  assert.equal(typeof high.predictedRatingDelta, 'number');
+});
+
+test('name-based rules remain the fallback for small or missing results', async () => {
+  const { service } = await loadService();
+  const base = { contestMap: new Map(), contestId: 1, contestStartTime: 1700000000, contestTime: 1700000000 };
+  assert.equal(service.isIneligibleByName({ ...base, contestType: 'div3', contestName: 'Round (Div. 3)', rating: 1600 }), true);
+  assert.equal(service.isIneligibleByName({ ...base, contestType: 'div2', contestName: 'Round (Div. 2)', rating: 2000 }), false);
+  assert.equal(service.isIneligibleByName({ ...base, contestType: 'div1', contestName: 'Round (Div. 1)', rating: 1800 }), true);
+  assert.equal(service.isIneligibleByName({ ...base, contestType: 'combined', contestName: 'Round (Div. 1 + Div. 2)', rating: 800 }), false);
+});
+
+test('cached rows without an eligibility source are refreshed once', async () => {
+  const { service } = await loadService();
+  const row = { contestId: 2303, isEnriched: true, rank: 5, contestName: 'Codeforces Round 1142 (Div. 2)' };
+  assert.equal(service.cachedRowNeedsRefresh(row, null), true);
+  assert.equal(service.cachedRowNeedsRefresh({ ...row, eligibilitySource: 'name' }, null), false);
+  assert.equal(service.cachedRowNeedsRefresh({ ...row, contestId: 100500 }, null), false); // gym
 });
