@@ -38,6 +38,13 @@ function VirtualContestRow({ contest, index, handle, onClick }) {
         </span>
       );
     }
+    if (contest.isContestUnrated) {
+      return (
+        <span className="unrated-subtext" title="This contest was unrated for everyone">
+          (unrated)
+        </span>
+      );
+    }
     if (contest.isIneligible) {
       const title = contest.eligibilitySource === 'results' && contest.ratedRange
         ? `Ineligible: this contest was rated only for ${formatRatedRange(contest.ratedRange)}`
