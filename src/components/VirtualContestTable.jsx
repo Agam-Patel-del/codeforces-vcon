@@ -68,27 +68,6 @@ function VirtualContestTable({ contests, sort, handle, onSortChange, onContestCl
       <div className="datatable-caption">
         <span className="title">&rarr; Contests</span>
         <span className="row-count">{totalContests} &times;</span>
-        <div className="filter-control">
-          <span style={{ padding: '0', position: 'relative', bottom: '2px' }}>
-            <img
-              className="closed"
-              src="https://codeforces.org/s/12684/images/icons/magnifier-medium.png"
-              alt=""
-            />
-            <span className="filter" style={{ display: 'none' }}>
-              <img
-                className="opened"
-                src="https://codeforces.org/s/12684/images/icons/control-270.png"
-                alt=""
-              />
-              <input
-                style={{ padding: '0 0 0 20px', position: 'relative', bottom: '2px', border: '1px solid #aaa', height: '17px', fontSize: '1.3rem' }}
-                type="text"
-                placeholder="Filter..."
-              />
-            </span>
-          </span>
-        </div>
       </div>
 
       <div className="datatable-inner">

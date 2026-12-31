@@ -366,18 +366,6 @@ a:hover { text-decoration: underline; }
     margin-left: 0.5em;
 }
 
-.datatable .datatable-caption .filter-control {
-    position: absolute;
-    right: 0.25em;
-    top: 0.35em;
-}
-
-.datatable .datatable-caption .filter-control span {
-    padding: 0;
-    position: relative;
-    bottom: 2px;
-}
-
 .datatable-caption-label {
     position: relative;
     bottom: 0.08em;
