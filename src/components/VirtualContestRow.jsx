@@ -2,6 +2,7 @@ import React from 'react';
 import { formatDate } from '../utils/dates.js';
 import { getRatingColorClass, formatDelta, getDeltaClass } from '../utils/rating.js';
 import { getContestUrl } from '../utils/contest.js';
+import { formatRatedRange } from '../utils/eligibility.js';
 
 function VirtualContestRow({ contest, index, handle, onClick }) {
   const {
@@ -38,8 +39,11 @@ function VirtualContestRow({ contest, index, handle, onClick }) {
       );
     }
     if (contest.isIneligible) {
+      const title = contest.eligibilitySource === 'results' && contest.ratedRange
+        ? `Ineligible: this contest was rated only for ${formatRatedRange(contest.ratedRange)}`
+        : 'Ineligible for rating change due to division limit';
       return (
-        <span className="unrated-subtext" title="Ineligible for rating change due to division limit">
+        <span className="unrated-subtext" title={title}>
           (ineligible)
         </span>
       );
