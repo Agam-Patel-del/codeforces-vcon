@@ -138,7 +138,7 @@ function CodeforcesHeader({ handle }) {
             <li><a href="https://codeforces.com/top">Top</a></li>
             <li><a href="https://codeforces.com/catalog">Catalog</a></li>
             <li><a href="https://codeforces.com/contests">Contests</a></li>
-            <li className={window.location.hash === '' || window.location.hash === '/' ? 'current' : ''}><a href="#/">Virtuals</a></li>
+            <li className={['', '#', '#/'].includes(window.location.hash) ? 'current' : ''}><a href="#/">Virtuals</a></li>
             <li><a href="https://codeforces.com/gyms">Gym</a></li>
             <li><a href="https://codeforces.com/problemset">Problemset</a></li>
             <li><a href="https://codeforces.com/groups">Groups</a></li>
