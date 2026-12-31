@@ -153,7 +153,21 @@ $$\text{Trend Difference} = \overline{R}_{\text{last 5}} - \overline{R}_{\text{a
 
 ## 6. Division Eligibility & Official Rating Rules
 
-Codeforces restricts rated participation based on current rating and contest division. The engine mirrors these rules to mark ineligible participations with an `(ineligible)` tag, leaving their projected delta unchanged ($\Delta = \text{null}$) while still providing an accurate **Performance Rating**:
+Codeforces restricts rated participation based on current rating and contest division. Ineligible participations get an `(ineligible)` tag, leaving their projected delta unchanged ($\Delta = \text{null}$) while still providing an accurate **Performance Rating**.
+
+### A. Rated range from the contest's own results (primary)
+The Codeforces API has no "rated for" field, but `contest.ratingChanges` lists everyone who was actually rated, with their old rating. The engine reads the rated range from that list (already cached as the rating summary histogram, so no extra API call):
+
+1. Bucket rated participants' old ratings by 100 (Codeforces cut-offs are multiples of 100). Let $N$ be the number of rated participants with a previous rating.
+2. A boundary $b$ is a **cut-off** when the bucket just inside it is well populated and almost nobody was rated beyond it:
+   $$\text{outside} \le 3\%\,N,\quad \text{inside} \ge \max(0.3\%\,N,\ 3),\quad \text{inside} \ge 5 \times \text{outside}$$
+   A few people are always rated just outside the announced range (their rating changed after registration), hence "almost".
+3. **Upper limit:** the lowest $b \in [1000, 2400]$ that is a cut-off (inside = $[b-100, b)$, outside = everyone $\ge b$). **Lower limit:** the highest such $b$ (inside = $[b, b+100)$, outside = everyone $< b$); none if any newcomer (old rating 0) was rated. The search window avoids the newcomer spike near 300 and the thin natural tail at the top.
+4. The user is eligible when $\text{min} \le R_{\text{before}} < \text{max}$ (a missing side means no limit).
+
+This needs at least **300** rated participants; with fewer, or before rating changes are published, the fallback below is used. Checked against real rounds, it gives e.g. Round 1142 Div. 1 $\ge 2100$, Div. 2 $1600$–$2099$, Div. 3 $< 1600$; Educational $< 2100$; Div. 4 $< 1400$; Good Bye / Global rounds unlimited.
+
+### B. Name-based rules (fallback)
 
 | Contest Category | Rated Eligibility Criteria | Behavior if Ineligible |
 |---|---|---|
@@ -184,7 +198,7 @@ If a contest has no rating changes yet (it ended recently, or system testing is 
 
 ### Known approximations
 * **New accounts in the field (modern system, since June 2020).** Codeforces computes seeds from participants' *internal* ratings. For accounts with fewer than 6 rated contests, the internal rating is higher than the displayed one (by 900/550/300/150/50 after 1–5 contests). `contest.ratingChanges` only exposes displayed ratings and not the number of rated contests, so these participants are modelled at their displayed rating (newcomers with 0 use 1400). In fields with many new accounts (Div. 3/4) this makes the field look slightly weaker than it is, so predicted deltas and performance there can be a little **optimistic**.
-* **Division eligibility thresholds** are hand-coded from Codeforces announcements (Section 6). Unusual rounds (e.g. special team or sponsor rounds) may not match.
+* **Division eligibility** is read from each contest's rating results (Section 6A). The hand-coded name rules (Section 6B) are only a fallback for small contests or contests without published rating changes, and may not match unusual rounds.
 * **Scoring simulation** reproduces standard CF and ICPC rules. Rounds with non-standard scoring (e.g. partial scores) are approximated.
 
 The live integration test (`npm run test:live`) compares predictions against real rating changes for a sample of official contests, with a tolerance.
